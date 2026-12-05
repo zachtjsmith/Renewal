@@ -16,6 +16,11 @@ import { classify, segment } from "./lib/classify.js";
 import { normalize, isDeepLink, applyLinkQuality, homepageOf } from "./lib/normalize.js";
 import { dedupe, titleKey, companyKey, urlKey, displayTitle } from "./lib/dedupe.js";
 import { mightMatch, INCLUDE } from "./lib/classify.js";
+import { fnv1a, pool, laneOrder, liveKeys } from "./lib/pace.js";
+import { getJson, stats as httpStats } from "./adapters.js";
+import http from "node:http";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -356,7 +361,13 @@ for (const [url, want] of [
   ["https://jobs.ashbyhq.com/acme/8f3c1b3e-9a4d-4c21-bb77-1a2b3c4d5e6f", "posting"],
   ["https://jobs.ashbyhq.com/acme", "list"],
   ["https://apply.workable.com/acme/j/ABC123/", "posting"],
+  // Workable's job API returns links without the company in them
+  ["https://apply.workable.com/j/A1B2C3D4E5", "posting"],
+  ["https://apply.workable.com/j/A1B2C3D4E5/apply", "posting"],
+  ["https://acme.workable.com/jobs/724378555", "posting"],
   ["https://apply.workable.com/acme", "list"],
+  ["https://apply.workable.com/acme/", "list"],
+  ["https://apply.workable.com/j/", "list"],
   ["https://acme.com", "homepage"],
   ["https://acme.com/careers", "list"],
   ["https://acme.com/careers/senior-csm", "posting"],
@@ -457,6 +468,17 @@ console.log("── a silent posting keeps its silence ──");
   }
 }
 
+console.log("── Workable roles reach the board ──");
+{
+  // Until December 2026 every Workable role was dropped here, because the
+  // API's links (apply.workable.com/j/CODE) failed the deep-link check.
+  const wk = { ats: "workable", token: "quillstone", name: "Quillstone" };
+  const r = normalize({ ...GH_RAW, applyUrl: "https://apply.workable.com/j/ABC123/apply", postingUrl: "https://apply.workable.com/j/ABC123", country: "United States" }, wk);
+  ok("Workable role with the API's own link is kept", !!r.job, r.drop);
+  if (r.job) eq("  apply goes to the role", r.job.applyUrl, "https://apply.workable.com/j/ABC123/apply");
+  ok("Workable careers-page root still dropped", normalize({ ...GH_RAW, applyUrl: "https://apply.workable.com/quillstone/" }, wk).drop === "apply link was a jobs list, not this role");
+}
+
 console.log("── structured country and workplace ──");
 {
   const de = normalize({ ...GH_RAW, locationRaw: "Stuttgart", country: "DE", remoteFlag: false }, company);
@@ -548,6 +570,57 @@ eq("legal suffix ignored", companyKey("Figma, Inc."), companyKey("figma"));
 eq("Lever apply URL == posting URL", urlKey("https://jobs.lever.co/a/x-1/apply"), urlKey("https://jobs.lever.co/a/x-1/"));
 eq("display title keeps segment", displayTitle("Customer Success Manager - Enterprise"), "Customer Success Manager - Enterprise");
 eq("display title drops place", displayTitle("Senior CSM - Remote (US)"), "Senior CSM");
+
+/* ========================================================================== */
+console.log("\n── pacing: lanes, order, time budget ──");
+{
+  eq("shard hash unchanged (moving it would reshuffle every listing)", [fnv1a("greenhouse:acme:5001") % 64, fnv1a("workable:quillstone:ABC123") % 64], [24, 38]);
+
+  const boards = ["a", "b", "c", "d", "e", "f"].map((t) => ({ ats: "workable", token: t }));
+  const live = new Set(["workable:e", "workable:b"]);
+  const tonight = laneOrder(boards, live, 20000).map((c) => c.token);
+  eq("boards with live roles go first", tonight.slice(0, 2), ["b", "e"]);
+  eq("every board stays in the lane", [...tonight].sort(), ["a", "b", "c", "d", "e", "f"]);
+  eq("same night, same order", laneOrder(boards, live, 20000).map((c) => c.token), tonight);
+  ok("other nights shuffle the rest", [20001, 20002, 20003].some((n) => JSON.stringify(laneOrder(boards, live, n).map((c) => c.token)) !== JSON.stringify(tonight)));
+  eq("live boards read from listing ids", [...liveKeys({ jobs: [{ id: "lever:acme:x-1" }, { id: "lever:acme:x-2" }, { id: "workable:quill:AB1" }] })], ["lever:acme", "workable:quill"]);
+  eq("no board file, no live boards", liveKeys(null).size, 0);
+
+  const ran = [];
+  const left = await pool([1, 2, 3, 4, 5], 1, async (n) => { ran.push(n); await sleep(30); }, { until: Date.now() + 50 });
+  ok("time budget stops new boards starting", left >= 2 && left <= 4 && ran.length + left === 5, `ran ${ran.length}, left ${left}`);
+  eq("without a budget everything runs", await pool([1, 2, 3], 2, async () => {}), 0);
+}
+
+console.log("── polite HTTP: a 429 slows the whole vendor ──");
+{
+  const hits = [];
+  let refuse = 1;
+  const srv = http.createServer((req, res) => {
+    hits.push({ url: req.url, at: Date.now() });
+    if (req.url.startsWith("/limited") && refuse-- > 0) { res.writeHead(429, { "Retry-After": "1" }); return res.end("slow down"); }
+    if (req.url.startsWith("/html")) { res.writeHead(200, { "Content-Type": "text/html" }); return res.end("<!DOCTYPE html><p>moved</p>"); }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+
+  const t0 = Date.now();
+  const first = getJson(`${base}/limited/a`, "breezy"); // refused once: "wait 1 second"
+  await sleep(150);
+  const second = getJson(`${base}/other/b`, "breezy"); // another board, same vendor
+  const [a, b] = await Promise.all([first, second]);
+  const bAt = hits.find((h) => h.url === "/other/b")?.at - t0;
+  ok("the refused board succeeds after the pause", a?.ok === true && b?.ok === true);
+  ok("other boards on that vendor wait out the pause too", bAt >= 900, `asked after ${bAt} ms`);
+  eq("the slow-down is counted", httpStats.slowdowns.breezy, 1);
+
+  let err = null;
+  try { await getJson(`${base}/html/c`, "recruitee"); } catch (e) { err = e; }
+  ok("an HTML page instead of JSON fails at once", err instanceof SyntaxError && hits.filter((h) => h.url === "/html/c").length === 1, `${hits.filter((h) => h.url === "/html/c").length} requests`);
+  srv.close();
+}
 
 /* ========================================================================== */
 console.log(`\n${"─".repeat(60)}`);

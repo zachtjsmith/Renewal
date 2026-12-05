@@ -37,8 +37,10 @@ const ATS_POSTING_SHAPE = [
   { host: /lever\.co$/i, path: /^\/[^/]+\/[0-9a-f]{8}-[0-9a-f-]{4,}/i },
   // jobs.ashbyhq.com/acme/uuid  (optionally /application)
   { host: /ashbyhq\.com$/i, path: /^\/[^/]+\/[0-9a-f]{8}-[0-9a-f-]{4,}/i },
-  // apply.workable.com/acme/j/ABC123/
-  { host: /workable\.com$/i, path: /^\/[^/]+\/j\/[A-Za-z0-9]+/i },
+  // apply.workable.com/j/ABC123 (what Workable's job API returns, optionally
+  // /apply), apply.workable.com/acme/j/ABC123/ (the careers-page form) and
+  // acme.workable.com/jobs/724378555 (older accounts)
+  { host: /workable\.com$/i, path: /^\/(?:(?:[^/]+\/)?j\/[A-Za-z0-9]+|jobs\/\d+)/i },
   { host: /smartrecruiters\.com$/i, path: /^\/[^/]+\/\d+/i },
   { host: /recruitee\.com$/i, path: /^\/o\/[^/]+/i },
 ];

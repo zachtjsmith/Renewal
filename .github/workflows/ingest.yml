@@ -1,11 +1,13 @@
 name: Refresh job board
 
-# Runs every morning at 06:00 UTC, and on demand from the Actions tab.
+# Runs every morning at 06:17 UTC, and on demand from the Actions tab.
+# Minute 17 rather than :00 because GitHub delays scheduled runs most at the
+# top of the hour (the 06:00 runs were often starting many hours late).
 # The manual run is how you operate this site without installing anything:
 # Actions -> Refresh job board -> Run workflow.
 on:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "17 6 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -17,12 +19,19 @@ on:
           - verify          # just check which company boards still work
           - ingest-strict   # fetch, but drop roles with no published salary
 
+# One refresh at a time: a manual run started while the nightly one is going
+# waits for it, instead of racing it to publish.
+concurrency:
+  group: refresh-job-board
+  cancel-in-progress: false
+
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    # A normal run takes 20-40 minutes at ~27,000 boards. The cap stops a
-    # stuck run from spending hours of your free Actions minutes.
-    timeout-minutes: 90
+    # The collector stops starting new boards after 65 minutes and publishes
+    # what it has (see "HOW A RUN IS PACED" in ingest/build.js), so a normal
+    # run ends well inside this. The cap is only for a run that's truly stuck.
+    timeout-minutes: 120
     permissions:
       contents: write
     steps:
@@ -82,8 +91,29 @@ jobs:
           git add -A public/jobs.json public/jobs
           if git diff --staged --quiet; then
             echo "No change in listings today."
-          else
-            COUNT=$(node -p "require('./public/jobs.json').count")
-            git commit -m "Board refresh: $COUNT live roles"
-            git push
+            exit 0
           fi
+          COUNT=$(node -p "require('./public/jobs.json').count")
+          git commit -m "Board refresh: $COUNT live roles"
+          # One refused push used to throw away the whole run. GitHub sometimes
+          # refuses a push for reasons on its side (5 Dec 2026: "fatal error in
+          # commit_refs_rules"), and main can move while a run is going (an
+          # upload from the GitHub website). So catch up with main and try
+          # again. This commit only touches the board files, and tonight's
+          # board is the newest, so if those clash tonight's wins (-X theirs).
+          for attempt in 1 2 3 4 5; do
+            if git push; then
+              echo "Published on attempt $attempt."
+              exit 0
+            fi
+            if [ "$attempt" -eq 5 ]; then break; fi
+            echo "Push refused (attempt $attempt of 5). Trying again in $((attempt * 30)) seconds."
+            sleep $((attempt * 30))
+            if ! git pull --rebase -X theirs; then
+              git rebase --abort || true
+              echo "::error::Couldn't combine tonight's board with newer changes on main. The site keeps the last published board."
+              exit 1
+            fi
+          done
+          echo "::error::GitHub refused the push 5 times. The site keeps the last published board; re-run this workflow to try again."
+          exit 1
