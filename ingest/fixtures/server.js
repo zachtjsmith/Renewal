@@ -14,6 +14,9 @@
      - a foreign role only detectable by country    → must be dropped
      - an evergreen "Talent Pool" post              → must be dropped
      - a board-root apply link                      → must be dropped
+
+   FIXTURE_RATE_LIMIT=workable:3 makes the first 3 Workable requests answer
+   429 "Retry-After: 1", to watch the collector slow down instead of failing.
    ========================================================================== */
 
 import http from "node:http";
@@ -155,23 +158,24 @@ const ASHBY = {
 };
 
 /* --- Workable ------------------------------------------------------------ */
+// Links copy the real widget API: apply.workable.com/j/CODE, no company name.
 const WORKABLE = {
   name: "Quillstone",
   jobs: [
     {
       id: "wk-1", shortcode: "ABC123", title: "Customer Onboarding Specialist", department: "Customer Success",
       city: "Denver", state: "CO", country: "United States", telecommuting: true, published_on: daysAgo(6),
-      url: "https://apply.workable.com/quillstone/j/ABC123/", application_url: "https://apply.workable.com/quillstone/j/ABC123/apply/",
+      url: "https://apply.workable.com/j/ABC123", application_url: "https://apply.workable.com/j/ABC123/apply", shortlink: "https://apply.workable.com/j/ABC123",
       description: "<p>Run 25 concurrent implementations for law firms and in-house legal teams.</p><ul><li>Hit a 45-day median time to first value</li></ul>",
       requirements: "<ul><li>2+ years in onboarding or project delivery</li></ul>",
       benefits: "<p>The salary range for this role is $72,000 - $88,000 per year.</p>",
     },
     { id: "wk-2", shortcode: "DEF456", title: "Customer Support Specialist", department: "Support", city: "Denver", state: "CO",
-      country: "United States", published_on: daysAgo(3), url: "https://apply.workable.com/quillstone/j/DEF456/", description: "<p>Answer tickets.</p>" },
+      country: "United States", published_on: daysAgo(3), url: "https://apply.workable.com/j/DEF456", application_url: "https://apply.workable.com/j/DEF456/apply", description: "<p>Answer tickets.</p>" },
     {
       // Greek city not on any blocklist: only the country field catches it
       id: "wk-3", shortcode: "GHI789", title: "Account Manager", department: "Sales", city: "Thessaloniki",
-      country: "Greece", published_on: daysAgo(2), url: "https://apply.workable.com/quillstone/j/GHI789/",
+      country: "Greece", published_on: daysAgo(2), url: "https://apply.workable.com/j/GHI789", application_url: "https://apply.workable.com/j/GHI789/apply",
       description: "<p>Manage a book of Greek SMB accounts.</p>",
     },
   ],
@@ -246,10 +250,19 @@ const BREEZY = [
 /* --- routing ------------------------------------------------------------- */
 const send = (res, obj) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
 
+let [limitAts, limitLeft] = String(process.env.FIXTURE_RATE_LIMIT || ":0").split(":");
+limitLeft = Number(limitLeft) || 0;
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
   let m;
+
+  if (limitAts === "workable" && limitLeft > 0 && p.startsWith("/api/v1/widget/accounts/")) {
+    limitLeft--;
+    res.writeHead(429, { "Retry-After": "1" });
+    return res.end("slow down");
+  }
 
   if ((m = p.match(/^\/v1\/boards\/[^/]+\/jobs\/(\d+)$/))) {
     const j = GH_JOBS.find((x) => String(x.id) === m[1]);

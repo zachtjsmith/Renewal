@@ -8,7 +8,18 @@
      npm run ingest -- --limit=500           first N boards (debugging)
      npm run ingest -- --strict              drop roles with no published salary
      npm run ingest -- --max-age=90          freshness window (default 180 days)
+     npm run ingest -- --budget=65           minutes before it stops starting new
+                                             boards (default 65)
      npm run verify                          which boards are alive, per ATS
+
+   HOW A RUN IS PACED
+     Each ATS gets its own lane of workers, so a vendor that is slow or
+     rate-limiting tonight only delays its own boards. Within a lane, boards
+     that have roles on the live board go first; the rest come in a different
+     order each night. If the time budget runs out, the boards left over are
+     normally ones that had nothing yesterday, and they get their turn on
+     another night. The run then publishes what it has instead of hitting the
+     workflow's time limit and publishing nothing.
 
    OUTPUT
      public/jobs.json         the index: everything the board needs to list,
@@ -24,12 +35,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ADAPTERS, SOURCE_LABEL, stats as httpStats } from "./adapters.js";
+import { ADAPTERS, SOURCE_LABEL, CONCURRENCY, stats as httpStats } from "./adapters.js";
 import { allCompanies } from "./companies.js";
 import { DEMO } from "./demo-companies.js";
 import { normalize, DROP, isForeignLocation } from "./lib/normalize.js";
 import { dedupe } from "./lib/dedupe.js";
 import { mightMatch } from "./lib/classify.js";
+import { fnv1a, pool, laneOrder, liveKeys } from "./lib/pace.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -51,19 +63,14 @@ const OPTS = {
 };
 const LIMIT = Number(flag("limit", 0)) || Infinity;
 const ONLY_ATS = flag("ats", "") ? new Set(flag("ats").split(",")) : null;
-const WORKERS = Number(flag("workers", 24));
+const WORKERS = Number(flag("workers", 24)); // verify mode only; ingest uses one lane per ATS
+const BUDGET_MIN = Number(flag("budget", 65));
 
 /* --- helpers ------------------------------------------------------------- */
 
-function fnv1a(str) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-  return h >>> 0;
-}
-
-/* Alternate ATSes in the work queue. Every vendor has its own small
-   concurrency limit, so a queue of 6,000 Greenhouse boards in a row would
-   leave the other five vendors idle for most of the run. */
+/* Alternate ATSes in the list, so --limit=500 and verify mode get a mix of
+   vendors rather than 500 Greenhouse boards. (A full ingest runs one lane
+   per ATS, so the order between vendors doesn't matter there.) */
 function interleave(list) {
   const groups = new Map();
   for (const c of list) {
@@ -76,11 +83,10 @@ function interleave(list) {
   return out;
 }
 
-async function pool(items, size, worker) {
-  let i = 0;
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
-    while (i < items.length) { const idx = i++; await worker(items[idx], idx); }
-  }));
+// The board as it is on the site now (this run overwrites it at the end).
+async function liveBoardKeys() {
+  try { return liveKeys(JSON.parse(await fs.readFile(OUT_INDEX, "utf8"))); }
+  catch { return new Set(); }
 }
 
 /* Title-first pre-filter: fetch a full description only if this listing
@@ -164,7 +170,17 @@ async function run() {
   const collected = [];
   let seen = 0, done = 0;
 
-  await pool(list, WORKERS, async (company) => {
+  const live = await liveBoardKeys();
+  const night = Math.floor(started / 86400000);
+  const deadline = started + BUDGET_MIN * 60000;
+  const lanes = new Map();
+  for (const c of list) {
+    if (!lanes.has(c.ats)) lanes.set(c.ats, []);
+    lanes.get(c.ats).push(c);
+  }
+  const laneReport = [];
+
+  const work = async (company) => {
     const adapter = ADAPTERS[company.ats];
     try {
       if (!adapter) throw new Error(`no adapter for "${company.ats}"`);
@@ -190,7 +206,13 @@ async function run() {
       const mins = ((Date.now() - started) / 60000).toFixed(1);
       console.log(`  ${done.toLocaleString().padStart(7)} / ${list.length.toLocaleString()} boards · ${collected.length.toLocaleString()} matches · ${mins} min`);
     }
-  });
+  };
+
+  await Promise.all([...lanes].map(async ([ats, boards]) => {
+    const ordered = laneOrder(boards, live, night);
+    const left = await pool(ordered, CONCURRENCY[ats] || 4, work, { until: deadline });
+    laneReport.push({ ats, boards: boards.length, live: ordered.filter((c) => live.has(`${c.ats}:${c.token}`)).length, left, mins: (Date.now() - started) / 60000 });
+  }));
 
   /* --- paid placements --------------------------------------------------- */
   let featuredRules = { matches: [] };
@@ -213,6 +235,21 @@ async function run() {
   const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
   console.log(`\n  ${seen.toLocaleString()} postings read from ${(boardStats.ok + boardStats.empty).toLocaleString()} live boards in ${mins} min`);
   console.log(`  ${httpStats.requests.toLocaleString()} requests, ${httpStats.retries} retries`);
+
+  // One line per ATS: when its lane finished, so a vendor that starts to drag
+  // shows up here long before it threatens the workflow's time limit.
+  console.log(`\n  lanes (time budget ${BUDGET_MIN} min):`);
+  for (const r of laneReport.sort((a, b) => b.mins - a.mins)) {
+    const slow = httpStats.slowdowns[r.ats] ? ` · asked to slow down ${httpStats.slowdowns[r.ats]}×` : "";
+    // Live boards go first, so any live ones left over are at the very end.
+    r.liveLeft = Math.max(0, r.live - (r.boards - r.left));
+    const left = r.left ? ` · ${r.left.toLocaleString()} boards left for another night` : "";
+    console.log(`    ${r.ats.padEnd(16)} ${r.boards.toLocaleString().padStart(6)} boards in ${r.mins.toFixed(1).padStart(5)} min${slow}${left}`);
+  }
+  const leftTotal = laneReport.reduce((n, r) => n + r.left, 0);
+  const liveLeftTotal = laneReport.reduce((n, r) => n + r.liveLeft, 0);
+  if (leftTotal && !liveLeftTotal) console.log(`    None of the ${leftTotal.toLocaleString()} boards left over had roles on the live board, so the site loses nothing. They come in a different order tomorrow.`);
+  if (liveLeftTotal) console.log(`::warning::${liveLeftTotal.toLocaleString()} boards with live roles weren't reached in time; their roles are off the board until a run reaches them.`);
   console.log(`\n  ${collected.length.toLocaleString()} matched → ${final.length.toLocaleString()} listings after dedupe`);
   console.log(`    ${dd.sameUrl} same apply link · ${dd.sameLocation} reposts · ${dd.multiLocationMerged} merged as one role in several cities`);
 

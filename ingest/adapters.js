@@ -56,23 +56,69 @@ function semaphore(max) {
   };
 }
 
-// Simultaneous requests allowed per vendor. Small on purpose.
-const LIMIT = {
-  greenhouse: semaphore(6),
-  lever: semaphore(4),
-  ashby: semaphore(4),
-  workable: semaphore(4),
-  smartrecruiters: semaphore(4),
-  recruitee: semaphore(4),
-  bamboohr: semaphore(4),
-  breezy: semaphore(4),
+// Simultaneous requests allowed per vendor. Small on purpose. build.js gives
+// each vendor a lane of this many workers, so a slow vendor can't hold up
+// the others.
+export const CONCURRENCY = {
+  greenhouse: 6,
+  lever: 4,
+  ashby: 4,
+  workable: 4,
+  smartrecruiters: 4,
+  recruitee: 4,
+  bamboohr: 4,
+  breezy: 4,
 };
+const LIMIT = Object.fromEntries(Object.entries(CONCURRENCY).map(([ats, n]) => [ats, semaphore(n)]));
 
-export const stats = { requests: 0, retries: 0 };
+export const stats = { requests: 0, retries: 0, slowdowns: {} };
 
-async function getJson(url, ats, { timeout = 20000 } = {}) {
+/* A 429 means "you, slow down", so EVERY request to that vendor waits, not
+   just the one that was refused. Before December 2026 each slot retried on
+   its own clock, so a rate-limited vendor kept getting hit at full speed:
+   on 5 Dec, 2,505 Workable boards failed that way, and the retries had
+   stretched the nightly run from 50 minutes to 80. The pause follows the vendor's Retry-After
+   when it sends one, otherwise doubles from 5 to 60 seconds, and eases off
+   again as requests succeed. */
+const COOL = {}; // ats -> { until: epoch ms, backoff: seconds }
+
+function retryAfterSeconds(res) {
+  const h = res.headers.get("retry-after");
+  if (!h) return 0;
+  const n = Number(h);
+  if (Number.isFinite(n)) return Math.max(0, n);
+  const t = Date.parse(h); // the header may also be an HTTP date
+  return Number.isFinite(t) ? Math.max(0, (t - Date.now()) / 1000) : 0;
+}
+
+export function slowDown(ats, seconds = 0) {
+  const c = (COOL[ats] ||= { until: 0, backoff: 0 });
+  c.backoff = Math.min(60, seconds > 0 ? seconds : Math.max(5, c.backoff * 2));
+  c.until = Math.max(c.until, Date.now() + c.backoff * 1000);
+  stats.slowdowns[ats] = (stats.slowdowns[ats] || 0) + 1;
+}
+
+async function waitTurn(ats) {
+  const c = COOL[ats];
+  while (c && Date.now() < c.until) await sleep(c.until - Date.now());
+}
+
+function easeOff(ats) {
+  const c = COOL[ats];
+  if (c && c.backoff) c.backoff = Math.floor(c.backoff / 2);
+}
+
+// Let go of a refused response's body, so its connection is freed now rather
+// than whenever the garbage collector gets round to it.
+const drain = (res) => res.body?.cancel().catch(() => {});
+
+const RATE_LIMIT_TRIES = 5; // a 429 is worth waiting out; it rarely means "gone"
+const OTHER_TRIES = 3;      // 5xx and network errors
+
+export async function getJson(url, ats, { timeout = 20000 } = {}) {
   return LIMIT[ats](async () => {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 1; ; attempt++) {
+      await waitTurn(ats);
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeout);
       try {
@@ -81,23 +127,33 @@ async function getJson(url, ats, { timeout = 20000 } = {}) {
           headers: { "User-Agent": UA, Accept: "application/json" },
           signal: ctrl.signal,
         });
-        if (res.status === 429 || res.status >= 500) {
-          if (attempt < 2) {
+        if (res.status === 429) {
+          drain(res);
+          slowDown(ats, retryAfterSeconds(res));
+          if (attempt < RATE_LIMIT_TRIES) { stats.retries++; continue; }
+          throw new HttpError(429, url);
+        }
+        if (res.status >= 500) {
+          drain(res);
+          if (attempt < OTHER_TRIES) {
             stats.retries++;
-            const wait = Number(res.headers.get("retry-after")) || 2 * (attempt + 1);
-            await sleep(Math.min(wait, 30) * 1000);
+            await sleep(Math.min(retryAfterSeconds(res) || 2 * attempt, 30) * 1000);
             continue;
           }
           throw new HttpError(res.status, url);
         }
         // 404 / 410 / 403: the board is gone or private. Retrying won't help.
-        if (!res.ok) throw new HttpError(res.status, url);
+        if (!res.ok) { drain(res); throw new HttpError(res.status, url); }
         const body = await res.json();
+        easeOff(ats);
         await sleep(80); // a little space between requests on the same slot
         return body;
       } catch (e) {
         if (e instanceof HttpError) throw e;
-        if (attempt < 2) { stats.retries++; await sleep(800 * (attempt + 1)); continue; }
+        // An HTML page where JSON should be (a board that moved) won't fix
+        // itself on a retry. Network errors and timeouts might.
+        if (e instanceof SyntaxError) throw e;
+        if (attempt < OTHER_TRIES) { stats.retries++; await sleep(800 * attempt); continue; }
         throw e;
       } finally {
         clearTimeout(timer);
