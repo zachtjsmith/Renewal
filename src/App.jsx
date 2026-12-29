@@ -10,7 +10,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from "react"
 
 const BRAND = {
   name: "renewal",
-  line: "Customer success jobs, straight from the employer.",
+  line: "Customer success jobs for CSMs, AMs and TAMs.",
   contactEmail: "supportrenewalcs@gmail.com",
   founder: "", // a name here is shown on the About page and in its structured data; "" says just "our founder"
   etsyShop: "https://www.etsy.com/shop/YOURSHOPNAME",
@@ -797,7 +797,7 @@ function PageHead({ title, sub }) {
 const SITE_URL = "https://www.renewalcs.com";
 const PATHS = { jobs: "/", newsletter: "/newsletter", templates: "/templates", resources: "/resources", advertise: "/advertise", privacy: "/privacy", about: "/about", accessibility: "/accessibility" };
 const TITLES = {
-  jobs: "Customer success jobs, straight from the employer — Renewal",
+  jobs: "Customer success jobs for CSMs, AMs and TAMs — Renewal",
   newsletter: "The Friday roundup newsletter — Renewal",
   templates: "Customer success templates — Renewal",
   resources: "Free resources — Renewal",
