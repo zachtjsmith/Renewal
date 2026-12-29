@@ -10,7 +10,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from "react"
 
 const BRAND = {
   name: "renewal",
-  line: "Customer success jobs, nothing invented.",
+  line: "Customer success jobs for CSMs, AMs and TAMs.",
   contactEmail: "supportrenewalcs@gmail.com",
   founder: "", // a name here is shown on the About page and in its structured data; "" says just "our founder"
   etsyShop: "https://www.etsy.com/shop/YOURSHOPNAME",
@@ -536,7 +536,212 @@ const fmtDate = (d) => {
   const t = new Date(d);
   return isFinite(t) ? t.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : String(d || "");
 };
-const normalizeText = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// Accents are folded too, so "Montreal" finds "Montréal".
+const normalizeText = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/* --- places in the search box -------------------------------------------------
+   The one search box also finds places: a state or province ("Texas", "TX",
+   "Ontario"), a city ("Austin", "St. Louis"), a nickname ("NYC", "Bay Area",
+   "DFW"), "remote" or "hybrid", and "US" or "Canada". A place matches a role's
+   location (or its title or company, so a company called Aurora still turns
+   up), and a state finds its cities: "Texas" finds "Austin, TX" and a role
+   listed only as "Austin". Everything else in the query searches titles,
+   companies, tools and locations as before. Add cities and nicknames freely. */
+const REGIONS = [
+  ["AL", "Alabama"], ["AK", "Alaska"], ["AZ", "Arizona"], ["AR", "Arkansas"], ["CA", "California"], ["CO", "Colorado"],
+  ["CT", "Connecticut"], ["DE", "Delaware"], ["DC", "District of Columbia"], ["FL", "Florida"], ["GA", "Georgia"],
+  ["HI", "Hawaii"], ["ID", "Idaho"], ["IL", "Illinois"], ["IN", "Indiana"], ["IA", "Iowa"], ["KS", "Kansas"],
+  ["KY", "Kentucky"], ["LA", "Louisiana"], ["ME", "Maine"], ["MD", "Maryland"], ["MA", "Massachusetts"],
+  ["MI", "Michigan"], ["MN", "Minnesota"], ["MS", "Mississippi"], ["MO", "Missouri"], ["MT", "Montana"],
+  ["NE", "Nebraska"], ["NV", "Nevada"], ["NH", "New Hampshire"], ["NJ", "New Jersey"], ["NM", "New Mexico"],
+  ["NY", "New York"], ["NC", "North Carolina"], ["ND", "North Dakota"], ["OH", "Ohio"], ["OK", "Oklahoma"],
+  ["OR", "Oregon"], ["PA", "Pennsylvania"], ["RI", "Rhode Island"], ["SC", "South Carolina"], ["SD", "South Dakota"],
+  ["TN", "Tennessee"], ["TX", "Texas"], ["UT", "Utah"], ["VT", "Vermont"], ["VA", "Virginia"], ["WA", "Washington"],
+  ["WV", "West Virginia"], ["WI", "Wisconsin"], ["WY", "Wyoming"], ["PR", "Puerto Rico"],
+  ["AB", "Alberta"], ["BC", "British Columbia"], ["MB", "Manitoba"], ["NB", "New Brunswick"],
+  ["NL", "Newfoundland and Labrador"], ["NS", "Nova Scotia"], ["NT", "Northwest Territories"], ["NU", "Nunavut"],
+  ["ON", "Ontario"], ["PE", "Prince Edward Island"], ["QC", "Quebec"], ["SK", "Saskatchewan"], ["YT", "Yukon"],
+];
+const REGION_NAME = Object.fromEntries(REGIONS.map(([c, n]) => [c.toLowerCase(), n]));
+const CANADA_CODES = new Set(["ab", "bc", "mb", "nb", "nl", "ns", "nt", "nu", "on", "pe", "qc", "sk", "yt"]);
+/* Codes that are also everyday words or job jargon ("in", "or", "co-founder",
+   "MA", "GA"). Typed in capitals, or right after a city ("Portland or",
+   "Boston ma"), they mean the place; otherwise they're ordinary words. */
+const SHY_CODES = new Set(["in", "or", "me", "ok", "hi", "oh", "on", "de", "id", "co", "ma", "va", "ga", "ne", "pa", "md", "ms", "al", "mo", "mi", "ar", "mt", "sd", "nd", "ab", "pe", "mb", "ns", "nb", "nl", "nt", "nu", "yt", "sk"]);
+/* Cities with their state or province, so a role listed only as "Austin" or
+   "Toronto" still turns up for "Texas" or "Ontario". */
+const CITY_REGION = {
+  "new york city": "ny", nyc: "ny", manhattan: "ny", brooklyn: "ny", queens: "ny", bronx: "ny", albany: "ny", buffalo: "ny", rochester: "ny",
+  "san francisco": "ca", sf: "ca", "los angeles": "ca", "palo alto": "ca", "mountain view": "ca", sunnyvale: "ca", "san mateo": "ca",
+  "san jose": "ca", "redwood city": "ca", "santa clara": "ca", "san diego": "ca", irvine: "ca", oakland: "ca", redlands: "ca",
+  "menlo park": "ca", hawthorne: "ca", "el segundo": "ca", "costa mesa": "ca", "long beach": "ca", "santa monica": "ca",
+  sacramento: "ca", carlsbad: "ca", "foster city": "ca", fremont: "ca", berkeley: "ca", emeryville: "ca", cupertino: "ca",
+  pasadena: "ca", burbank: "ca", "culver city": "ca", "san bruno": "ca", "south san francisco": "ca", burlingame: "ca",
+  pleasanton: "ca", "walnut creek": "ca", "santa barbara": "ca", "newport beach": "ca", "westlake village": "ca", milpitas: "ca",
+  chicago: "il", evanston: "il", austin: "tx", dallas: "tx", houston: "tx", "san antonio": "tx", plano: "tx", irving: "tx",
+  "fort worth": "tx", frisco: "tx", bastrop: "tx", richardson: "tx", addison: "tx",
+  boston: "ma", cambridge: "ma", somerville: "ma", waltham: "ma", denver: "co", boulder: "co", "colorado springs": "co", broomfield: "co",
+  atlanta: "ga", alpharetta: "ga", seattle: "wa", bellevue: "wa", redmond: "wa", kirkland: "wa", tacoma: "wa", spokane: "wa",
+  "washington dc": "dc", "washington d c": "dc", philadelphia: "pa", pittsburgh: "pa",
+  miami: "fl", tampa: "fl", orlando: "fl", "fort lauderdale": "fl", jacksonville: "fl", "boca raton": "fl", "st petersburg": "fl",
+  phoenix: "az", scottsdale: "az", tempe: "az", chandler: "az",
+  charlotte: "nc", raleigh: "nc", durham: "nc", "chapel hill": "nc", cary: "nc", morrisville: "nc", greensboro: "nc",
+  mclean: "va", arlington: "va", reston: "va", vienna: "va", tysons: "va", herndon: "va", richmond: "va", alexandria: "va", fairfax: "va",
+  bethesda: "md", "north bethesda": "md", baltimore: "md", rockville: "md",
+  minneapolis: "mn", "st paul": "mn", "saint paul": "mn", "eden prairie": "mn",
+  "salt lake city": "ut", lehi: "ut", "south jordan": "ut", draper: "ut", provo: "ut",
+  nashville: "tn", memphis: "tn", indianapolis: "in", detroit: "mi", "ann arbor": "mi", "grand rapids": "mi", "farmington hills": "mi",
+  "st louis": "mo", "saint louis": "mo", "kansas city": "mo", "overland park": "ks", portland: "or", "las vegas": "nv", reno: "nv",
+  milwaukee: "wi", madison: "wi", cincinnati: "oh", cleveland: "oh", columbus: "oh", dayton: "oh", toledo: "oh",
+  omaha: "ne", lincoln: "ne", "des moines": "ia", louisville: "ky", honolulu: "hi", "jersey city": "nj", newark: "nj",
+  hoboken: "nj", princeton: "nj", stamford: "ct", "new haven": "ct", hartford: "ct", providence: "ri", "new orleans": "la",
+  birmingham: "al", "oklahoma city": "ok", tulsa: "ok", albuquerque: "nm", boise: "id", anchorage: "ak", bentonville: "ar",
+  greenville: "sc", charleston: "sc",
+  toronto: "on", ottawa: "on", mississauga: "on", kitchener: "on", waterloo: "on", markham: "on", vancouver: "bc", burnaby: "bc",
+  victoria: "bc", montreal: "qc", "quebec city": "qc", calgary: "ab", edmonton: "ab", winnipeg: "mb", halifax: "ns",
+  regina: "sk", saskatoon: "sk",
+};
+const BAY_AREA = ["bay area", "san francisco", "sf", "oakland", "san jose", "palo alto", "mountain view", "sunnyvale", "menlo park",
+  "redwood city", "san mateo", "santa clara", "berkeley", "cupertino", "emeryville", "foster city", "burlingame",
+  "south san francisco", "fremont", "san bruno", "pleasanton", "walnut creek", "milpitas"];
+const NYC_AREA = ["new york city", "nyc", "new york", "manhattan", "brooklyn", "queens", "bronx", "staten island"];
+const SOCAL = ["los angeles", "san diego", "irvine", "santa monica", "pasadena", "long beach", "newport beach", "costa mesa",
+  "el segundo", "culver city", "burbank", "hawthorne", "carlsbad", "orange county", "redlands", "westlake village"];
+const TRIANGLE = ["raleigh", "durham", "chapel hill", "cary", "morrisville", "research triangle"];
+const GTA = ["toronto", "mississauga", "markham", "vaughan", "brampton", "oakville", "richmond hill"];
+/* Nicknames people type for a city or region. */
+const PLACE_ALIASES = {
+  nyc: { texts: NYC_AREA }, "new york city": { texts: NYC_AREA },
+  sf: { texts: ["san francisco", "sf"] }, "san fran": { texts: ["san francisco", "sf"] }, "san francisco": { texts: ["san francisco", "sf"] },
+  "bay area": { texts: BAY_AREA }, "sf bay area": { texts: BAY_AREA }, "san francisco bay area": { texts: BAY_AREA }, "silicon valley": { texts: BAY_AREA },
+  norcal: { texts: [...BAY_AREA, "sacramento"] }, "northern california": { texts: [...BAY_AREA, "sacramento"] },
+  socal: { texts: SOCAL }, "southern california": { texts: SOCAL },
+  la: { codes: ["la"], texts: ["los angeles"] },
+  dc: { codes: ["dc"] }, "d c": { codes: ["dc"] }, "washington dc": { codes: ["dc"] }, "washington d c": { codes: ["dc"] },
+  washington: { codes: ["wa", "dc"] },
+  philly: { texts: ["philadelphia"] }, vegas: { texts: ["las vegas"] }, atl: { texts: ["atlanta"] }, slc: { texts: ["salt lake city"] },
+  nola: { texts: ["new orleans"] }, dfw: { texts: ["dallas", "fort worth", "plano", "irving", "frisco", "richardson", "addison"] },
+  "twin cities": { texts: ["minneapolis", "st paul", "saint paul"] },
+  "st louis": { texts: ["st louis", "saint louis"] }, "saint louis": { texts: ["st louis", "saint louis"] },
+  "st paul": { texts: ["st paul", "saint paul"] }, "saint paul": { texts: ["st paul", "saint paul"] },
+  "research triangle": { texts: TRIANGLE }, rtp: { texts: TRIANGLE },
+  gta: { texts: GTA }, "greater toronto": { texts: GTA }, "greater toronto area": { texts: GTA },
+  pnw: { codes: ["wa", "or"], texts: ["pacific northwest"] }, "pacific northwest": { codes: ["wa", "or"], texts: ["pacific northwest"] },
+  "new england": { codes: ["ma", "ct", "ri", "nh", "vt", "me"], texts: ["new england"] },
+  midwest: { codes: ["il", "in", "ia", "ks", "mi", "mn", "mo", "ne", "nd", "oh", "sd", "wi"], texts: ["midwest"] },
+  "east coast": { codes: ["me", "nh", "ma", "ri", "ct", "ny", "nj", "pa", "de", "md", "dc", "va", "nc", "sc", "ga", "fl"], texts: ["east coast"] },
+  "west coast": { codes: ["ca", "or", "wa"], texts: ["west coast"] },
+};
+const MODE_WORDS = { remote: "Remote", "fully remote": "Remote", wfh: "Remote", "work from home": "Remote", hybrid: "Hybrid", onsite: "Onsite", "on site": "Onsite", "in office": "Onsite", "in person": "Onsite" };
+/* Words that carry no meaning in a job search ("csm jobs in austin"). */
+const FILLER = new Set(["in", "near", "around", "at", "on", "to", "from", "with", "by", "within", "jobs", "job", "roles", "role", "positions", "position", "openings", "opening", "based", "the", "a", "an", "for", "of", "and", "or"]);
+/* Short forms people type for role titles. */
+const SEARCH_ABBREV = {
+  csm: ["customer success manager", "customer success management"], cs: ["customer success"],
+  tam: ["technical account manager", "technical account management"], am: ["account manager", "account management"],
+  pm: ["product manager", "product management"], pmm: ["product marketing manager", "product marketing"],
+  se: ["sales engineer", "solutions engineer", "sales engineering", "solutions engineering"],
+  cx: ["customer experience"], ae: ["account executive"],
+};
+
+/* Every phrase the search box recognises as a place, longest phrases checked first. */
+const PLACE_WORDS = (() => {
+  const m = new Map();
+  const add = (phrase, term) => { const k = normalizeText(phrase); if (k && !m.has(k)) m.set(k, term); };
+  for (const [k, mode] of Object.entries(MODE_WORDS)) add(k, { mode });
+  for (const w of ["us", "usa", "u s", "u s a", "united states", "united states of america", "america"]) add(w, { us: true });
+  for (const w of ["canada", "canadian"]) add(w, { canada: true });
+  for (const [alias, t] of Object.entries(PLACE_ALIASES)) add(alias, { ...t, name: alias });
+  for (const [code, name] of REGIONS) add(name, { codes: [code.toLowerCase()], name });
+  add("newfoundland", { codes: ["nl"], name: "newfoundland" });
+  add("pei", { codes: ["pe"], name: "pei" });
+  for (const city of Object.keys(CITY_REGION)) add(city, { texts: [city], name: city });
+  return m;
+})();
+
+/* "csm jobs in Austin, TX" → [word "csm", place Austin, place TX]. */
+function parseSearch(raw) {
+  const words = String(raw || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const low = words.map((w) => w.toLowerCase());
+  const terms = [];
+  let afterPlace = false;
+  for (let i = 0; i < low.length;) {
+    let hit = null, n = 0;
+    for (let len = Math.min(5, low.length - i); len >= 1 && !hit; len--) {
+      const t = PLACE_WORDS.get(low.slice(i, i + len).join(" "));
+      if (t) { hit = t; n = len; }
+    }
+    if (!hit && low[i].length === 2 && REGION_NAME[low[i]] && (!SHY_CODES.has(low[i]) || words[i] === words[i].toUpperCase() || afterPlace)) {
+      hit = { codes: [low[i]] }; n = 1;
+    }
+    if (hit) {
+      terms.push({ kind: hit.mode ? "mode" : "place", ...hit });
+      afterPlace = !hit.mode;
+      i += n;
+      continue;
+    }
+    afterPlace = false;
+    if (!FILLER.has(low[i])) terms.push({ kind: "word", text: low[i] });
+    i += 1;
+  }
+  return terms;
+}
+
+/* Where a role is: its location text, the states and provinces it names
+   (directly, by full name, or through a known city), and whether it's in the
+   US, Canada or both. Built once per role when the board loads. */
+const NAME_TO_CODE = Object.fromEntries([
+  ...REGIONS.map(([c, n]) => [normalizeText(n), c.toLowerCase()]),
+  ["washington dc", "dc"], ["washington d c", "dc"], ["newfoundland", "nl"], ["kansas city", "mo"],
+]);
+const byLength = (a, b) => b.length - a.length;
+const phraseRe = (list) => new RegExp(" (" + list.sort(byLength).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")(?= )", "g");
+const REGION_RE = phraseRe(Object.keys(NAME_TO_CODE));
+const CITY_RE = phraseRe(Object.keys(CITY_REGION));
+
+function placeIndex(j) {
+  const segs = [j.location, ...(j.locations || [])].filter(Boolean).join(";").split(/[;•·]|\+\s*\d*\s*more/);
+  const codes = new Set();
+  const texts = [];
+  let us = false, ca = false;
+  for (const seg0 of segs) {
+    const seg = seg0.replace(/\bU\.S\.A\.?/g, "USA").replace(/\bU\.S\.?/g, "US");
+    const norm = normalizeText(seg);
+    if (!norm) continue;
+    texts.push(norm);
+    if (/\b(US|USA)\b/.test(seg) || /united states/i.test(seg)) us = true;
+    if (/\bcanada\b/i.test(seg) || /\bCAN\b/.test(seg)) ca = true;
+    if (/north america/i.test(seg)) { us = true; ca = true; }
+    // "Austin, TX", "Remote — CA", "CA-Menlo Park", "(NY)"
+    let named = false;
+    for (const m of seg.matchAll(/(?:^|[,(;—–\-\/]\s*)([A-Z]{2})(?![A-Za-z])/g)) {
+      const c = m[1].toLowerCase();
+      if (REGION_NAME[c]) { codes.add(c); named = true; }
+    }
+    const padded = " " + norm + " ";
+    if (!named) for (const m of padded.matchAll(REGION_RE)) { codes.add(NAME_TO_CODE[m[1]]); named = true; }
+    if (!named) for (const m of padded.matchAll(CITY_RE)) codes.add(CITY_REGION[m[1]]);
+  }
+  for (const c of codes) { if (CANADA_CODES.has(c)) ca = true; else us = true; }
+  return { text: " " + texts.join(" | ") + " ", codes, us, ca };
+}
+
+/* Does one search term match one role? x is a row from the search index. */
+function termHits(t, x) {
+  if (t.kind === "word") {
+    const alt = SEARCH_ABBREV[t.text];
+    return alt ? x.hay.includes(" " + t.text + " ") || alt.some((a) => x.hay.includes(a)) : x.hay.includes(t.text);
+  }
+  const p = x.place, j = x.job;
+  if (t.kind === "mode") return (j.modes || [j.mode]).includes(t.mode) || p.text.includes(" " + t.mode.toLowerCase() + " ");
+  if (t.us) return p.us || !p.ca; // the board is US and Canada, so anything not in Canada counts
+  if (t.canada) return p.ca;
+  if (t.codes && t.codes.some((c) => p.codes.has(c))) return true;
+  // For a longer place name only the start must be a word boundary, so
+  // "Seattle" still finds "SeattleHQ"; short ones ("sf") must stand alone.
+  if (t.texts && t.texts.some((s) => p.text.includes(" " + s + (s.length < 4 ? " " : "")))) return true;
+  return !!t.name && x.who.includes(" " + normalizeText(t.name) + " ");
+}
 
 /* --- analytics ------------------------------------------------------------ */
 /* Umami (loaded in index.html) counts page views by itself. These count the
@@ -563,7 +768,7 @@ function Tag({ children, tone }) {
 }
 
 function Mark({ name, size = 40 }) {
-  return <div style={{ width: size, height: size, flex: "0 0 auto", background: markFor(name), color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: size * 0.42, borderRadius: 3, letterSpacing: "-0.02em" }}>{String(name).slice(0, 2).toUpperCase()}</div>;
+  return <div aria-hidden="true" style={{ width: size, height: size, flex: "0 0 auto", background: markFor(name), color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: size * 0.42, borderRadius: 3, letterSpacing: "-0.02em" }}>{String(name).slice(0, 2).toUpperCase()}</div>;
 }
 
 function Button({ children, href, onClick, kind = "primary", wide, className }) {
@@ -590,15 +795,16 @@ function PageHead({ title, sub }) {
    image and analytics), public/robots.txt and public/sitemap.xml, and the
    redirect at the top of netlify.toml. */
 const SITE_URL = "https://www.renewalcs.com";
-const PATHS = { jobs: "/", newsletter: "/newsletter", templates: "/templates", resources: "/resources", advertise: "/advertise", privacy: "/privacy", about: "/about" };
+const PATHS = { jobs: "/", newsletter: "/newsletter", templates: "/templates", resources: "/resources", advertise: "/advertise", privacy: "/privacy", about: "/about", accessibility: "/accessibility" };
 const TITLES = {
-  jobs: "Renewal — customer success jobs, nothing invented",
+  jobs: "Customer success jobs for CSMs, AMs and TAMs — Renewal",
   newsletter: "The Friday roundup newsletter — Renewal",
   templates: "Customer success templates — Renewal",
   resources: "Free resources — Renewal",
   advertise: "Advertise or post a customer success job — Renewal",
   privacy: "Privacy — Renewal",
   about: "About Renewal — a customer success job board built by a CSM",
+  accessibility: "Accessibility — Renewal",
 };
 
 /* What search engines show under each page's title. The home page's matches
@@ -611,6 +817,7 @@ const DESCRIPTIONS = {
   advertise: "Post a customer success job free, or feature it for $39. Reach CSMs, account managers, renewals and CS ops people who are actively looking.",
   privacy: "What Renewal collects, why, and who holds it. No accounts, no cookies, and nothing sold.",
   about: "Renewal is a curated job board for customer success and the roles around it, from TAMs to product managers. Roles come straight from the employer.",
+  accessibility: "Use Renewal with a screen reader, the keyboard or read-aloud, and see how to report a problem. Options are saved only in your browser.",
 };
 
 /* Structured data for the About page: tells search engines who runs the site.
@@ -663,6 +870,197 @@ function TabLink({ to, setTab, onNavigate, style, children, ...rest }) {
   );
 }
 
+/* --- accessibility ---------------------------------------------------------
+   Two layers. The site itself works with screen readers (VoiceOver, NVDA, JAWS,
+   TalkBack) and the keyboard for everyone, with nothing to switch on: a skip
+   link, headings for every role, spoken result counts, and focus that follows
+   you from page to page. On top of that, the Accessibility page in the footer
+   offers options that are OFF until someone turns them on, and change nothing
+   for anyone else: Read aloud (the browser's own voice; nothing is sent
+   anywhere), single-key shortcuts, and display aids. Choices are saved in that
+   person's browser only. */
+const A11Y_KEY = "renewal-a11y";
+const A11Y_DEFAULTS = { readAloud: false, rate: 1, keys: false, focus: false, underline: false, calm: false };
+function loadA11y() {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(A11Y_KEY) || "{}");
+    return { ...A11Y_DEFAULTS, ...(v && typeof v === "object" ? v : {}) };
+  } catch { return { ...A11Y_DEFAULTS }; }
+}
+function saveA11y(s) {
+  try { window.localStorage.setItem(A11Y_KEY, JSON.stringify(s)); } catch { /* private browsing: works for this visit */ }
+}
+const calmMotion = () => document.documentElement.classList.contains("a11y-calm") || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* Words a voice reads more naturally: "Austin, TX" → "Austin, Texas",
+   "$90k–$120k" → "90 to 120 thousand dollars". */
+function speakable(text) {
+  return String(text || "")
+    .replace(/\$(\d+)k\s*[–-]\s*\$(\d+)k/g, "$1 to $2 thousand dollars")
+    .replace(/\$(\d+)k\b/g, "$1 thousand dollars")
+    .replace(/,\s*([A-Z]{2})\b/g, (m, c) => (REGION_NAME[c.toLowerCase()] && c !== "DC" ? ", " + REGION_NAME[c.toLowerCase()] : m))
+    .replace(/\s+[—–]\s+/g, ", ")
+    .replace(/(^|\s)\+\s/g, "$1plus ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/* Read aloud: the browser's built-in speech. Long text goes in sentence-sized
+   pieces, because some browsers stop a single long utterance part-way. */
+const voice = {
+  on: false,
+  rate: 1,
+  ok() { return typeof window !== "undefined" && "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance === "function"; },
+  speak(text, interrupt) {
+    if (!this.ok() || !text) return;
+    const synth = window.speechSynthesis;
+    if (interrupt) synth.cancel();
+    const parts = String(text).match(/[^.!?]+[.!?]*\s*/g) || [String(text)];
+    let chunk = "";
+    const flush = () => {
+      if (!chunk.trim()) return;
+      const u = new window.SpeechSynthesisUtterance(chunk.trim());
+      u.rate = this.rate;
+      u.lang = "en-US";
+      synth.speak(u);
+      chunk = "";
+    };
+    for (const p of parts) { if ((chunk + p).length > 220) flush(); chunk += p; }
+    flush();
+  },
+  say(text, interrupt = true) { if (this.on) this.speak(speakable(text), interrupt); },
+  stop() { if (this.ok()) window.speechSynthesis.cancel(); },
+};
+
+/* Announcements: a visually hidden live region for screen readers, and the
+   voice when Read aloud is on. */
+const a11yBus = new Set();
+function announce(text) {
+  for (const f of a11yBus) { try { f(text); } catch { /* never let this break the page */ } }
+  voice.say(text, false);
+}
+function LiveRegion() {
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    let t;
+    const on = (text) => { setMsg(""); clearTimeout(t); t = setTimeout(() => setMsg(text), 80); };
+    a11yBus.add(on);
+    return () => { a11yBus.delete(on); clearTimeout(t); };
+  }, []);
+  return <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{msg}</div>;
+}
+
+const SHORTCUT_HELP = "Shortcuts. J and K: next and previous role. H: next heading, and Shift H to go back. Slash: the search box. R: read the current role or section. S or Escape: stop reading. Tab moves between links and buttons, and Enter opens a role.";
+
+/* An element's text as a screen reader hears it: aria-hidden parts left out,
+   visually hidden parts (the pauses, "Posted") left in. */
+function heardText(el) {
+  let out = "";
+  const walk = (n) => {
+    if (n.nodeType === 3) { out += n.nodeValue; return; }
+    if (n.nodeType !== 1 || n.getAttribute("aria-hidden") === "true") return;
+    if (/^(H[1-6]|P|DIV|LI|TR)$/.test(n.tagName)) out += " ";
+    for (const c of n.childNodes) walk(c);
+  };
+  walk(el);
+  return out.replace(/\s+/g, " ").replace(/\s+([.,])/g, "$1").trim();
+}
+
+/* What Read aloud says when something gets focus: its name, what it is, and its state. */
+function describeEl(el) {
+  if (!el || el === document.body) return "";
+  const text = (v) => String(v || "").replace(/\s+/g, " ").trim();
+  let name = text(el.getAttribute("aria-label"));
+  const by = el.getAttribute("aria-labelledby");
+  if (!name && by) name = text(by.split(" ").map((id) => document.getElementById(id)?.textContent).join(" "));
+  if (!name && el.labels && el.labels.length) name = text(el.labels[0].textContent);
+  const tag = el.tagName;
+  if (!name && tag !== "INPUT" && tag !== "SELECT") name = heardText(el).slice(0, 300);
+  if (!name) name = text(el.getAttribute("title") || el.getAttribute("placeholder"));
+  const role = el.getAttribute("role");
+  const bits = [name];
+  if (/^H[1-6]$/.test(tag)) bits.push("heading level " + tag[1]);
+  else if (role === "switch") bits.push("switch, " + (el.getAttribute("aria-checked") === "true" ? "on" : "off"));
+  else if (tag === "A") bits.push(el.target === "_blank" ? "link, opens in a new tab" : "link");
+  else if (tag === "BUTTON") bits.push("button");
+  else if (tag === "SELECT") bits.push("drop-down list, " + text(el.options[el.selectedIndex]?.text) + " selected");
+  else if (tag === "INPUT" && el.type === "checkbox") bits.push("checkbox, " + (el.checked ? "checked" : "not checked"));
+  else if (tag === "INPUT" || tag === "TEXTAREA") bits.push(el.value ? "edit text, " + el.value : "edit text, blank");
+  const exp = el.getAttribute("aria-expanded");
+  if (exp) bits.push(exp === "true" ? "expanded" : "collapsed");
+  const pressed = el.getAttribute("aria-pressed");
+  if (pressed) bits.push(pressed === "true" ? "on" : "off");
+  if (el.getAttribute("aria-current")) bits.push("current page");
+  if (el.disabled) bits.push("unavailable");
+  return bits.filter(Boolean).join(", ");
+}
+
+/* J and K: move between roles on the page. */
+function stepJob(dir) {
+  const rows = [...document.querySelectorAll("main .job-toggle")];
+  if (!rows.length) { voice.say("There are no roles on this page."); return; }
+  const at = rows.findIndex((b) => b.closest(".job-row").contains(document.activeElement));
+  const next = at === -1 ? (dir > 0 ? 0 : rows.length - 1) : at + dir;
+  if (next < 0) { voice.say("That's the first role on this page."); return; }
+  if (next >= rows.length) { voice.say("That's the last role on this page. The next page button is just below it."); return; }
+  rows[next].focus({ preventScroll: true });
+  rows[next].scrollIntoView({ block: "center", behavior: "auto" });
+}
+
+/* H and Shift+H: move between headings. A role's heading moves to its button. */
+function stepHeading(dir) {
+  const hs = [...document.querySelectorAll("main h1, main h2, main h3, main h4")].filter((h) => h.getClientRects().length);
+  const cur = document.activeElement || document.body;
+  const pos = hs.findIndex((h) => h === cur || h.contains(cur));
+  let next;
+  if (pos !== -1) next = hs[pos + dir];
+  else if (dir > 0) next = hs.find((h) => cur.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING);
+  else next = [...hs].reverse().find((h) => cur.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_PRECEDING);
+  if (!next) { voice.say(dir > 0 ? "No more headings on this page." : "No earlier headings."); return; }
+  const target = next.querySelector("button") || next;
+  if (target === next) {
+    if (!next.hasAttribute("tabindex")) next.setAttribute("tabindex", "-1");
+    next.classList.add("kb-target");
+  }
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "center", behavior: "auto" });
+}
+
+/* R: read the role you're on, or the section from where you are. */
+function readHere() {
+  if (!voice.on) return;
+  const cur = document.activeElement;
+  const row = cur && cur.closest && cur.closest(".job-row");
+  if (row) {
+    const btn = row.querySelector(".job-toggle");
+    const label = btn ? heardText(btn) : "";
+    const details = row.querySelector(".job-details");
+    const lead = label.replace(/[.\s]*$/, ".");
+    voice.say(details ? lead + " " + details.innerText : lead + " Press Enter to open the full posting, then R to hear it.");
+    return;
+  }
+  const sel = "h1, h2, h3, h4, p, li, th, td, dt, dd, label";
+  const main = document.querySelector("main");
+  if (!main) return;
+  const blocks = [...main.querySelectorAll(sel)].filter((el) => el.getClientRects().length && !el.parentElement.closest("p, li, th, td, dd"));
+  let i = 0;
+  if (cur && main.contains(cur) && cur !== main) {
+    i = blocks.findIndex((b) => b === cur || b.contains(cur) || (cur.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+    if (i === -1) i = 0;
+  }
+  const start = blocks[i];
+  const level = start && /^H[1-6]$/.test(start.tagName) ? Number(start.tagName[1]) : 9;
+  const out = [];
+  let size = 0;
+  for (let k = i; k < blocks.length && size < 3000; k++) {
+    const b = blocks[k];
+    if (k > i && /^H[1-6]$/.test(b.tagName) && Number(b.tagName[1]) <= level) break;
+    const t = (b.innerText || "").replace(/\s+/g, " ").trim();
+    if (t) { out.push(/[.!?:]$/.test(t) ? t : t + "."); size += t.length; }
+  }
+  voice.say(out.join(" ") || "Nothing to read here.");
+}
+
 /* --- header -------------------------------------------------------------- */
 function Header({ tab, setTab }) {
   const [open, setOpen] = useState(false);
@@ -671,11 +1069,11 @@ function Header({ tab, setTab }) {
     <header style={{ position: "sticky", top: 0, zIndex: 40, background: C.paper, borderBottom: "1px solid " + C.rule }}>
       <div style={{ maxWidth: 1180, margin: "0 auto", padding: "0 20px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 28, height: 62 }}>
-          <TabLink to="jobs" setTab={setTab} onNavigate={() => setOpen(false)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontFamily: FONT }}>
+          <TabLink to="jobs" setTab={setTab} onNavigate={() => setOpen(false)} aria-label="Renewal, all jobs" style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontFamily: FONT }}>
             <span style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-0.045em", color: C.ink }}>{BRAND.name}</span>
             <span style={{ width: 7, height: 7, borderRadius: 2, background: C.signal, marginTop: 6 }} />
           </TabLink>
-          <nav className="nav-links" style={{ gap: 22, alignItems: "center", flex: 1 }}>
+          <nav className="nav-links" aria-label="Main" style={{ gap: 22, alignItems: "center", flex: 1 }}>
             {tabs.map(([k, label]) => (
               <TabLink key={k} to={k} setTab={setTab} aria-current={tab === k ? "page" : undefined} style={{ background: "none", border: "none", padding: "4px 0", cursor: "pointer", fontFamily: FONT, fontSize: 14.5, fontWeight: tab === k ? 600 : 450, color: tab === k ? C.ink : C.muted, borderBottom: "2px solid " + (tab === k ? C.signal : "transparent") }}>{label}</TabLink>
             ))}
@@ -683,14 +1081,14 @@ function Header({ tab, setTab }) {
           <div className="nav-cta" style={{ gap: 10, marginLeft: "auto" }}>
             <Button kind="ghost" onClick={() => setTab("advertise")}>Post a job</Button>
           </div>
-          <button className="nav-toggle" onClick={() => setOpen(!open)} style={{ marginLeft: "auto", background: "none", border: "1px solid " + C.rule, borderRadius: 5, padding: "7px 11px", fontFamily: FONT, fontSize: 13, fontWeight: 600, color: C.ink, cursor: "pointer" }}>{open ? "Close" : "Menu"}</button>
+          <button className="nav-toggle" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="mobile-menu" style={{ marginLeft: "auto", background: "none", border: "1px solid " + C.rule, borderRadius: 5, padding: "7px 11px", fontFamily: FONT, fontSize: 13, fontWeight: 600, color: C.ink, cursor: "pointer" }}>{open ? "Close" : "Menu"}</button>
         </div>
         {open && (
-          <div className="nav-mobile" style={{ paddingBottom: 14, gap: 2 }}>
+          <nav id="mobile-menu" className="nav-mobile" aria-label="Main" style={{ paddingBottom: 14, gap: 2 }}>
             {tabs.map(([k, label]) => (
               <TabLink key={k} to={k} setTab={setTab} onNavigate={() => setOpen(false)} aria-current={tab === k ? "page" : undefined} style={{ textAlign: "left", background: tab === k ? C.surface : "transparent", border: "none", borderRadius: 5, padding: "11px 12px", fontFamily: FONT, fontSize: 15, fontWeight: tab === k ? 600 : 450, color: tab === k ? C.ink : C.body, cursor: "pointer" }}>{label}</TabLink>
             ))}
-          </div>
+          </nav>
         )}
       </div>
     </header>
@@ -701,7 +1099,7 @@ function Header({ tab, setTab }) {
 /* Every field below is conditional. A posting that didn't state a salary,
    a book size, a segment or a stack simply doesn't show those rows — the
    board never fills a gap with a guess. */
-function JobRow({ job, open, toggle, last }) {
+function JobRow({ job, open, toggle, last, lead }) {
   const isNew = job.posted != null && job.posted <= 2;
   const edge = job.featured ? C.flag : isNew ? C.signal : "transparent";
   const hasPay = job.min != null && job.max != null;
@@ -729,51 +1127,58 @@ function JobRow({ job, open, toggle, last }) {
   const hasSections = d.sections && d.sections.length > 0;
   const variants = d.variants && d.variants.length > 1 ? d.variants : null;
 
+  // Screen readers read the row's own text; these hidden full stops make them
+  // pause between the parts instead of running them together.
+  const pause = <span className="sr-only">. </span>;
+  const detailsId = "jd-" + String(job.id).replace(/[^A-Za-z0-9_-]/g, "-");
+
   return (
     <article className={"job-row" + (job.featured ? " is-featured" : "")} style={{ background: job.featured ? C.flagTint : C.surface, borderBottom: job.featured ? (last ? "none" : "1px solid " + C.flagLine) : "1px solid " + C.ruleSoft, borderLeft: "3px solid " + edge }}>
-      <button onClick={toggle} onPointerEnter={warm} onFocus={warm} aria-expanded={open} style={{ width: "100%", background: "none", border: "none", textAlign: "left", padding: "18px 20px", cursor: "pointer", fontFamily: FONT, display: "block" }}>
+      <h3 className="job-h">
+      <button className="job-toggle" onClick={toggle} onPointerEnter={warm} onFocus={warm} aria-expanded={open} aria-controls={open ? detailsId : undefined} style={{ width: "100%", background: "none", border: "none", textAlign: "left", padding: "18px 20px", cursor: "pointer", fontFamily: FONT, display: "block" }}>
         <div className="job-head" style={{ display: "flex", gap: 15, alignItems: "flex-start" }}>
           <Mark name={job.company} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: "flex", alignItems: "baseline", gap: 9, flexWrap: "wrap" }}>
-              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 650, color: C.ink, letterSpacing: "-0.015em" }}>{job.title}</h3>
-              {job.featured && <Tag tone="featured">Featured</Tag>}
-              {isNew && !job.featured && <Tag tone="signal">New</Tag>}
+              <div className="job-title" style={{ margin: 0, fontSize: 17, fontWeight: 650, color: C.ink, letterSpacing: "-0.015em" }}>{job.title}</div>{pause}
+              {job.featured && <><Tag tone="featured">Featured</Tag>{pause}</>}
+              {isNew && !job.featured && <><Tag tone="signal">New</Tag>{pause}</>}
             </div>
             <p style={{ margin: "4px 0 0", fontSize: 14.5, color: C.body }}>
-              {job.company}{job.industry ? <span style={{ color: C.muted }}> — {job.industry}</span> : null}
+              {job.company}{job.industry ? <span style={{ color: C.muted }}> — {job.industry}</span> : null}{pause}
             </p>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
               {/* location and mode are always shown */}
-              {(multi || showLoc) && <Tag>{multi ? `${cleanLoc(job.locations[0])} + ${job.locations.length - 1} more` : loc}</Tag>}
-              <Tag>{job.modes && job.modes.length > 1 ? orList(job.modes) : job.mode}</Tag>
+              {(multi || showLoc) && <><Tag>{multi ? `${cleanLoc(lead || job.locations[0])} + ${job.locations.length - 1} more` : loc}</Tag>{pause}</>}
+              <Tag>{job.modes && job.modes.length > 1 ? orList(job.modes) : job.mode}</Tag>{pause}
               {/* these three only when the posting stated them */}
-              {job.segment && <Tag>{job.segment}</Tag>}
-              {job.book && <Tag>Book: {job.book}</Tag>}
+              {job.segment && <><Tag>{job.segment}</Tag>{pause}</>}
+              {job.book && <><Tag>Book: {job.book}</Tag>{pause}</>}
             </div>
           </div>
           <div className="job-pay" style={{ textAlign: "right", flex: "0 0 auto", paddingLeft: 8 }}>
             {hasPay ? (
               <>
                 <div style={{ fontSize: 20, fontWeight: 700, color: C.ink, letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                  {job.min === job.max ? money(job.min) : `${money(job.min)}–${money(job.max)}`}
+                  {job.min === job.max ? money(job.min) : `${money(job.min)}–${money(job.max)}`}{pause}
                 </div>
-                {job.variable ? <div style={{ fontSize: 12.5, color: C.muted, marginTop: 3, whiteSpace: "nowrap" }}>{job.variable}</div> : null}
-                {job.payVaries ? <div style={{ fontSize: 12.5, color: C.muted, marginTop: 3, whiteSpace: "nowrap" }}>Varies by location</div> : null}
+                {job.variable ? <div style={{ fontSize: 12.5, color: C.muted, marginTop: 3, whiteSpace: "nowrap" }}>{job.variable}{pause}</div> : null}
+                {job.payVaries ? <div style={{ fontSize: 12.5, color: C.muted, marginTop: 3, whiteSpace: "nowrap" }}>Varies by location{pause}</div> : null}
                 <div className="payband" aria-hidden="true" title={`Published range, on a ${money(PAY_SCALE[0])}–${money(PAY_SCALE[1])} scale`}>
                   <i style={{ left: payPct(job.min) + "%", width: Math.max(2.5, payPct(job.max) - payPct(job.min)) + "%" }} />
                 </div>
               </>
             ) : (
-              <div className="job-nopay" style={{ fontSize: 13.5, color: C.muted, whiteSpace: "nowrap", paddingTop: 3 }}>See job listing</div>
+              <div className="job-nopay" style={{ fontSize: 13.5, color: C.muted, whiteSpace: "nowrap", paddingTop: 3 }}><span aria-hidden="true">See job listing</span><span className="sr-only">Pay not published. </span></div>
             )}
-            {job.posted != null && <div className="job-ago" style={{ fontSize: 12.5, color: isToday ? C.signal : C.muted, fontWeight: isToday ? 600 : 400, marginTop: 10, whiteSpace: "nowrap" }}>{isToday && <span className="fresh-dot" aria-hidden="true" />}{ago(job.posted)}</div>}
+            {job.posted != null && <div className="job-ago" style={{ fontSize: 12.5, color: isToday ? C.signal : C.muted, fontWeight: isToday ? 600 : 400, marginTop: 10, whiteSpace: "nowrap" }}>{isToday && <span className="fresh-dot" aria-hidden="true" />}<span className="sr-only">Posted </span>{ago(job.posted)}</div>}
           </div>
         </div>
       </button>
+      </h3>
 
       {open && (
-        <div className="job-details" style={{ padding: "4px 20px 24px 75px", borderTop: "1px dashed " + C.ruleSoft, marginTop: -1 }}>
+        <div id={detailsId} className="job-details" style={{ padding: "4px 20px 24px 75px", borderTop: "1px dashed " + C.ruleSoft, marginTop: -1 }}>
           {!detail && !failed && (
             <p style={{ fontSize: 14.5, color: C.muted, lineHeight: 1.6, margin: "18px 0 0" }}>Loading the full posting…</p>
           )}
@@ -833,7 +1238,7 @@ function JobRow({ job, open, toggle, last }) {
                             <div style={{ color: C.body, fontVariantNumeric: "tabular-nums", marginTop: 3 }}>{v.min === v.max ? money(v.min) : `${money(v.min)}–${money(v.max)}`}</div>
                           )}
                         </div>
-                        <a href={v.applyUrl} target="_blank" rel="noopener noreferrer" onClick={() => track("Apply", { ...applyData(job), location: String(v.location || "") })} style={{ flex: "0 0 auto", color: C.signal, fontSize: 13.5, fontWeight: 600, textDecoration: "none" }}>Apply</a>
+                        <a href={v.applyUrl} target="_blank" rel="noopener noreferrer" aria-label={`Apply, ${v.location}`} onClick={() => track("Apply", { ...applyData(job), location: String(v.location || "") })} style={{ flex: "0 0 auto", color: C.signal, fontSize: 13.5, fontWeight: 600, textDecoration: "none" }}>Apply</a>
                       </div>
                     ))}
                   </div>
@@ -968,18 +1373,20 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
   const indexed = useMemo(
     () => jobs.map((j) => ({
       job: j,
-      hay: normalizeText([
+      place: placeIndex(j),
+      who: " " + normalizeText(j.title + " " + j.company) + " ",
+      hay: " " + normalizeText([
         j.title, j.company, j.industry, j.location, (j.locations || []).join(" "), j.mode, j.family,
         j.segment || "", j.book || "", (j.stack || []).join(" "),
         j.summary || "",
         (j.sections || []).map((sec) => `${sec.title} ${(sec.bullets || []).join(" ")} ${(sec.paras || []).join(" ")}`).join(" "),
-      ].join(" ")),
+      ].join(" ")) + " ",
     })),
     [jobs]
   );
 
   /* One test for every filter, so the list and the quick-pick counts always agree. */
-  const terms = useMemo(() => normalizeText(q).split(" ").filter(Boolean), [q]);
+  const terms = useMemo(() => parseSearch(q), [q]);
   const picked = { family, mode, segment, minPay, payOnly, newOnly, csOnly, company };
   const matches = (x, f) => {
     const j = x.job;
@@ -993,10 +1400,23 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
     if (f.payOnly && !hasPayRange(j)) return false;
     if (f.newOnly && !isFreshJob(j)) return false;
     if (f.csOnly && !CS_FAMILIES.includes(j.family)) return false;
-    // Every word must appear somewhere. "remote renewals" = remote AND renewals.
-    return terms.every((t) => x.hay.includes(t));
+    // Every word must match. "remote renewals" = remote AND renewals; a place
+    // word ("Texas", "NYC") matches where the role is.
+    return terms.every((t) => termHits(t, x));
   };
   const age = (j) => (j.posted == null ? Infinity : j.posted);
+
+  /* A role posted in several cities shows its first one on the card. During a
+     place search, show the city that matched instead ("Dallas, TX + 2 more",
+     not "Allentown, PA + 2 more" for a Texas search). */
+  const placeTerms = useMemo(() => terms.filter((t) => t.kind === "place"), [terms]);
+  const leadFor = (job) => {
+    if (!placeTerms.length || !job.locations || job.locations.length < 2) return null;
+    return job.locations.find((l) => {
+      const x = { job: { ...job, location: l, locations: null }, place: placeIndex({ location: l }), who: "", hay: "" };
+      return placeTerms.every((t) => termHits(t, x));
+    }) || null;
+  };
 
   const filtered = useMemo(() => {
     const list = indexed.filter((x) => matches(x, picked)).map((x) => x.job);
@@ -1044,12 +1464,25 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
   // Changing a filter should land you on page 1, not page 7 of a shorter list.
   useEffect(() => { setPage(1); setOpenId(null); }, [q, family, mode, segment, minPay, sort, payOnly, newOnly, csOnly, company]);
 
+  // Screen readers (and Read aloud) hear how many roles match, once typing pauses.
+  const counted = useRef(false);
+  useEffect(() => {
+    if (feed.loading) return;
+    if (!counted.current) { counted.current = true; return; }
+    const n = filtered.length;
+    const t = setTimeout(() => announce(n === 0 ? "No roles match." : `${fmtNum(n)} ${n === 1 ? "role matches" : "roles match"}.`), 700);
+    return () => clearTimeout(t);
+  }, [filtered, feed.loading]);
+
   const goToPage = (n) => {
     setPage(n);
     setOpenId(null);
+    // Keyboard and screen reader users land on the first role of the new page.
+    announce(`Page ${n} of ${pageCount}.`);
+    setTimeout(() => { const first = document.querySelector("main .job-toggle"); if (first) first.focus({ preventScroll: true }); }, 60);
     if (listTop.current) {
       listTop.current.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        behavior: calmMotion() ? "auto" : "smooth",
         block: "start",
       });
     }
@@ -1071,7 +1504,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
     return { total: jobs.length, remote, paidPct: jobs.length ? Math.round((paid / jobs.length) * 100) : 0, fresh, top };
   }, [jobs]);
   const showList = () => {
-    if (listTop.current) listTop.current.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    if (listTop.current) listTop.current.scrollIntoView({ behavior: calmMotion() ? "auto" : "smooth", block: "start" });
   };
   const extraActive = (mode !== "Any") + (segment !== "Any") + (minPay > 0) + (sort !== "newest");
   const picks = [
@@ -1110,7 +1543,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
           Salary, book size and tooling are shown only where the employer published them — nothing on this board is estimated.{" "}
           <TabLink to="about" setTab={setTab} style={{ color: C.signal, fontWeight: 600, textDecoration: "underline", textUnderlineOffset: 2 }}>How we pick roles</TabLink>
         </p>
-        <div className="pulse">
+        <div className="pulse" tabIndex={0} role="group" aria-label="Board numbers">
           <span className="pulse-item"><b>{feed.loading ? "–" : fmtNum(board.total)}</b> live roles</span>
           <span className="pulse-item"><b>{feed.loading ? "–" : fmtNum(board.remote)}</b> remote</span>
           <span className="pulse-item"><b>{feed.loading ? "–" : board.paidPct + "%"}</b> show pay</span>
@@ -1127,7 +1560,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
 
       <div style={{ background: C.surface, border: "1px solid " + C.rule, borderRadius: 6, padding: 14, marginBottom: 16 }}>
         <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
-          <input value={q} onChange={(e) => setQ(e.target.value)} className="filters-search" aria-label="Search roles by title, company or tool" placeholder="Search title, company, or tool" style={{ flex: "1 1 240px", padding: "9px 12px", border: "1px solid " + C.rule, borderRadius: 5, fontSize: 14, fontFamily: FONT, color: C.ink }} />
+          <input id="job-search" value={q} onChange={(e) => setQ(e.target.value)} className="filters-search" aria-label="Search roles by title, company, tool, city or state" placeholder="Search title, company, tool, or city/state" style={{ flex: "1 1 240px", padding: "9px 12px", border: "1px solid " + C.rule, borderRadius: 5, fontSize: 14, fontFamily: FONT, color: C.ink }} />
           <select aria-label="Role type" className="filters-role" value={family} onChange={(e) => { const v = e.target.value; setFamily(v); if (v !== "All roles" && !CS_FAMILIES.includes(v)) setCsOnly(false); }} style={selectStyle}>
             {roleOptions.map((f) => (
               <option key={f} value={f}>
@@ -1184,7 +1617,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
           {/* paid placements: pinned above the list in their own highlighted box */}
           {!feed.loading && pinnedRows.length > 0 && (
             <div style={{ border: "1px solid " + C.flagLine, borderRadius: 6, overflow: "hidden", marginBottom: 12 }}>
-              {pinnedRows.map((job, i) => <JobRow key={job.id} job={job} last={i === pinnedRows.length - 1} open={openId === job.id} toggle={() => setOpenId(openId === job.id ? null : job.id)} />)}
+              {pinnedRows.map((job, i) => <JobRow key={job.id} job={job} lead={leadFor(job)} last={i === pinnedRows.length - 1} open={openId === job.id} toggle={() => setOpenId(openId === job.id ? null : job.id)} />)}
             </div>
           )}
           {/* A fresh box once the board arrives, so a pinned featured box
@@ -1204,12 +1637,16 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
             ) : filtered.length === 0 ? (
               <div style={{ background: C.surface, padding: "56px 24px", textAlign: "center" }}>
                 <p style={{ fontSize: 16, color: C.ink, fontWeight: 600, margin: 0 }}>Nothing matches those filters yet.</p>
-                <p style={{ fontSize: 14.5, color: C.body, margin: "8px 0 18px" }}>Widen the pay floor or clear the role type. New roles land every morning.</p>
+                <p style={{ fontSize: 14.5, color: C.body, margin: "8px 0 18px" }}>
+                  {terms.some((t) => t.kind === "place")
+                    ? "Try the whole state, a nearby city, or Remote. New roles land every morning."
+                    : "Widen the pay floor or clear the role type. New roles land every morning."}
+                </p>
                 <Button kind="ghost" onClick={reset}>Clear filters</Button>
               </div>
             ) : (
               <>
-                {listRows.map((job) => <JobRow key={job.id} job={job} open={openId === job.id} toggle={() => setOpenId(openId === job.id ? null : job.id)} />)}
+                {listRows.map((job) => <JobRow key={job.id} job={job} lead={leadFor(job)} open={openId === job.id} toggle={() => setOpenId(openId === job.id ? null : job.id)} />)}
                 <Pager page={safePage} pageCount={pageCount} setPage={goToPage} total={filtered.length} />
               </>
             )}
@@ -1230,8 +1667,8 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
                   {feed.loading
                     ? [0, 1, 2, 3, 4].map((i) => <div key={i} className="hire-skel" />)
                     : board.top.map(([name, n]) => (
-                      <button key={name} type="button" className={"hire-row" + (company === name ? " on" : "")} aria-pressed={company === name} aria-label={`${name}: ${fmtNum(n)} open ${n === 1 ? "role" : "roles"}`} onClick={() => { setCompany(company === name ? null : name); showList(); }}>
-                        <Mark name={name} size={30} /><span className="hire-name">{name}</span><b>{fmtNum(n)}</b>
+                      <button key={name} type="button" className={"hire-row" + (company === name ? " on" : "")} aria-pressed={company === name} onClick={() => { setCompany(company === name ? null : name); showList(); }}>
+                        <Mark name={name} size={30} /><span className="hire-name">{name}</span><b>{fmtNum(n)}<span className="sr-only"> open {n === 1 ? "role" : "roles"}</span></b>
                       </button>
                     ))}
                 </div>
@@ -1854,6 +2291,7 @@ function PrivacyPage() {
       <PageHead title="Privacy" sub="What this site collects, why, and who holds it. The short version: very little, and nothing is sold." />
       <h2 style={h2}>Browsing the board</h2>
       <p style={p}>You can search and read every listing without an account, and the site sets no cookies. To see which pages are useful, we count visits and clicks with Umami, an analytics tool that uses no cookies and doesn't identify you.</p>
+      <p style={p}>If you turn on an option on the Accessibility page, such as Read aloud, that choice is saved in your browser on this device so it stays on. It isn't sent to us, and Read aloud uses your browser's own voice.</p>
       <h2 style={h2}>Applying for a job</h2>
       <p style={p}>Apply buttons take you to the employer's own posting. Anything you send there goes to the employer, under their privacy policy, not ours.</p>
       <h2 style={h2}>Posting a job</h2>
@@ -1864,7 +2302,7 @@ function PrivacyPage() {
       <p style={p}>If you subscribe, your email address is held by our email provider and used only to send the newsletter. Every issue has a one-click unsubscribe link, and your address is never sold or shared.</p>
       <h2 style={h2}>Your information</h2>
       <p style={p}>Email <a href={"mailto:" + BRAND.contactEmail} style={{ color: C.signal, fontWeight: 600 }}>{BRAND.contactEmail}</a> to ask what we hold about you, to correct it, or to have it deleted.</p>
-      <p style={{ ...p, fontSize: 13.5, color: C.muted, marginTop: 30 }}>Last updated October 2026.</p>
+      <p style={{ ...p, fontSize: 13.5, color: C.muted, marginTop: 30 }}>Last updated December 2026.</p>
     </div>
   );
 }
@@ -2060,9 +2498,123 @@ function AboutPage({ setTab }) {
   );
 }
 
+/* --- accessibility page (/accessibility, linked from the footer) -------------- */
+function A11yToggle({ id, label, hint, on, onChange, disabled }) {
+  return (
+    <div className="a11y-row">
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <label htmlFor={id} className="a11y-label">{label}</label>
+        {hint && <p id={id + "-hint"} className="a11y-hint">{hint}</p>}
+      </div>
+      <button id={id} type="button" role="switch" aria-checked={on} aria-describedby={hint ? id + "-hint" : undefined}
+        disabled={disabled} onClick={() => onChange(!on)} className={"a11y-switch" + (on ? " on" : "")}>
+        <span className="a11y-track" aria-hidden="true"><span className="a11y-knob" /></span>
+        <span className="a11y-state" aria-hidden="true">{on ? "On" : "Off"}</span>
+      </button>
+    </div>
+  );
+}
+
+const A11Y_KEYS = [
+  ["Tab / Shift + Tab", "Move to the next or previous link, button or field. Works without turning anything on."],
+  ["Enter", "Open or close a role, or follow a link."],
+  ["J / K", "Next or previous role on the page."],
+  ["H / Shift + H", "Next or previous heading."],
+  ["/", "Jump to the search box."],
+  ["R", "Read the role you're on, or the section from where you are (with Read aloud on)."],
+  ["S or Esc", "Stop reading."],
+  ["?", "Hear this list (with Read aloud on), or come back to this page."],
+];
+
+function AccessibilityPage({ a11y, setA11y }) {
+  const h2 = { fontSize: 19, fontWeight: 700, color: C.ink, letterSpacing: "-0.02em", margin: "34px 0 0" };
+  const p = { fontSize: 15, color: C.body, lineHeight: 1.65, margin: "8px 0 0", maxWidth: "68ch" };
+  const set = (k, v) => setA11y((s) => ({ ...s, [k]: v }));
+  const canSpeak = voice.ok();
+  const rates = [["Slower", 0.8], ["Normal", 1], ["Faster", 1.3]];
+  const toggleRead = (v) => {
+    set("readAloud", v);
+    if (v && canSpeak) {
+      voice.on = true;
+      voice.say("Read aloud is on. Press Tab to move around the page, J and K to move between roles, and question mark to hear every shortcut.");
+    } else voice.stop();
+  };
+  return (
+    <div style={{ maxWidth: 780 }}>
+      <PageHead title="Accessibility" sub="Renewal should work for everyone, including people who use a screen reader, a keyboard or zoom. The options below are off until you turn them on, are saved only in this browser, and change nothing for anyone else." />
+
+      <h2 style={h2}>Read aloud</h2>
+      <p style={p}>The site speaks as you move around it with the keyboard: where you are, how many roles match your search, and a role's full posting when you press R. It uses your browser's built-in voice, so nothing you hear or do is sent to us. If you already use a screen reader, leave this off; the site works with it directly.</p>
+      <div className="a11y-panel">
+        <A11yToggle id="a11y-read" label="Read the site aloud" on={!!a11y.readAloud && canSpeak} disabled={!canSpeak} onChange={toggleRead}
+          hint={canSpeak ? "Turns on the keyboard shortcuts below as well." : "This browser has no built-in voice. Try Chrome, Edge or Safari, or your device's screen reader."} />
+        <div className="a11y-row">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <span className="a11y-label" id="a11y-rate-label">Reading speed</span>
+          </div>
+          <div className="a11y-seg" role="group" aria-labelledby="a11y-rate-label">
+            {rates.map(([label, r]) => (
+              <button key={label} type="button" aria-pressed={(a11y.rate || 1) === r} className={(a11y.rate || 1) === r ? "on" : ""} disabled={!canSpeak} onClick={() => { set("rate", r); voice.rate = r; }}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="a11y-row">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <span className="a11y-label">Hear a sample</span>
+            <p className="a11y-hint">Checks your speakers and the speed, even with Read aloud off.</p>
+          </div>
+          <button type="button" className="a11y-btn" disabled={!canSpeak} onClick={() => { voice.rate = a11y.rate || 1; voice.speak("This is how Renewal sounds when it reads aloud, at the speed you picked.", true); }}>Play sample</button>
+        </div>
+      </div>
+
+      <h2 style={h2}>Keyboard</h2>
+      <p style={p}>Every link, button, filter and role can be reached with Tab and opened with Enter. Press Tab once on any page for a "Skip to main content" link. Single-key shortcuts are off unless you turn them on, so they never get in the way of typing or of a screen reader's own keys.</p>
+      <div className="a11y-panel">
+        <A11yToggle id="a11y-keys" label="Single-key shortcuts" on={!!(a11y.keys || a11y.readAloud)} disabled={!!a11y.readAloud} onChange={(v) => set("keys", v)}
+          hint={a11y.readAloud ? "On while Read aloud is on." : "J, K, H, / and ? as listed below."} />
+      </div>
+      <table className="a11y-keys">
+        <caption className="sr-only">Keyboard shortcuts</caption>
+        <thead><tr><th scope="col">Key</th><th scope="col">What it does</th></tr></thead>
+        <tbody>
+          {A11Y_KEYS.map(([k, d]) => (
+            <tr key={k}>
+              <th scope="row">{k.split(/( \/ | or )/).map((part, i) => (i % 2 ? <span key={i}>{part}</span> : <kbd key={i}>{part}</kbd>))}</th>
+              <td>{d}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2 style={h2}>Easier to see</h2>
+      <p style={p}>To make everything bigger, use your browser's zoom: Ctrl and + on Windows, or Cmd and + on a Mac. The board rearranges to fit. On a phone, pinch to zoom, or use your browser's text size setting.</p>
+      <div className="a11y-panel">
+        <A11yToggle id="a11y-focus" label="Stronger focus outline" hint="A thicker ring around whatever the keyboard is on." on={!!a11y.focus} onChange={(v) => set("focus", v)} />
+        <A11yToggle id="a11y-underline" label="Underline every link" hint="So links stand out without relying on color." on={!!a11y.underline} onChange={(v) => set("underline", v)} />
+        <A11yToggle id="a11y-calm" label="Reduce motion" hint="Stops the pulsing dot, slides and smooth scrolling." on={!!a11y.calm} onChange={(v) => set("calm", v)} />
+      </div>
+
+      <h2 style={h2}>Using a screen reader</h2>
+      <p style={p}>Renewal works with VoiceOver, NVDA, JAWS, Narrator and TalkBack. Each role on the board is a heading, so you can move from role to role by heading (H in most screen readers) and press Enter to open one. The search box finds titles, companies, tools, cities and states, and the number of matching roles is announced when you stop typing. Moving to another page takes you to its main heading.</p>
+      <ul className="a11y-list">
+        <li><b>iPhone or iPad:</b> Settings, then Accessibility, then VoiceOver.</li>
+        <li><b>Android:</b> Settings, then Accessibility, then TalkBack.</li>
+        <li><b>Mac:</b> press Cmd and F5 to turn VoiceOver on or off.</li>
+        <li><b>Windows:</b> press Ctrl, the Windows key and Enter for Narrator, or install <a href="https://www.nvaccess.org/download/" target="_blank" rel="noopener noreferrer">NVDA</a>, which is free.</li>
+      </ul>
+
+      <h2 style={h2}>If something doesn't work for you</h2>
+      <p style={p}>We aim to meet the Web Content Accessibility Guidelines (WCAG) 2.2 at level AA. Job descriptions and apply pages come from each employer's own site, so their wording and their forms are outside our control. If anything here gets in your way, email <a href={"mailto:" + BRAND.contactEmail} style={{ color: C.signal, fontWeight: 600 }}>{BRAND.contactEmail}</a> and say what you were trying to do. We'll fix it, or help you find the role another way.</p>
+      <p style={{ ...p, fontSize: 13.5, color: C.muted, marginTop: 30 }}>Last reviewed December 2026.</p>
+    </div>
+  );
+}
+
 /* --- footer -------------------------------------------------------------- */
 function Footer({ setTab }) {
-  const linkBtn = { background: "none", border: "none", padding: 0, textAlign: "left", fontFamily: FONT, fontSize: 13.5, color: C.body, cursor: "pointer" };
+  // Each link gets a 24px tap area (WCAG 2.2): padding offset by a matching negative
+  // margin, and rows 24px apart (2px more than before).
+  const linkBtn = { background: "none", border: "none", padding: "4.5px 0", margin: "-4.5px 0", textAlign: "left", fontFamily: FONT, fontSize: 13.5, color: C.body, cursor: "pointer" };
   return (
     <footer style={{ borderTop: "1px solid " + C.rule, marginTop: 64, background: C.paper }}>
       <div style={{ maxWidth: 1180, margin: "0 auto", padding: "34px 20px 46px", display: "flex", gap: 34, flexWrap: "wrap", justifyContent: "space-between" }}>
@@ -2075,19 +2627,19 @@ function Footer({ setTab }) {
         </div>
         <div style={{ display: "flex", gap: 46, flexWrap: "wrap" }}>
           <div>
-            <h4 style={{ fontSize: 13.5, fontWeight: 650, color: C.ink, margin: "0 0 10px" }}>Site</h4>
-            <div style={{ display: "grid", gap: 7 }}>
-              {[["jobs", "Jobs"], ["newsletter", "Newsletter"], ["templates", "Templates"], ["resources", "Free resources"], ["about", "About"], ["privacy", "Privacy"]].filter(([k]) => k !== "resources" || SHOW_FREE_RESOURCES).map(([k, l]) => (
+            <h2 style={{ fontSize: 13.5, fontWeight: 650, color: C.ink, margin: "0 0 10px" }}>Site</h2>
+            <div style={{ display: "grid", gap: 9 }}>
+              {[["jobs", "Jobs"], ["newsletter", "Newsletter"], ["templates", "Templates"], ["resources", "Free resources"], ["about", "About"], ["privacy", "Privacy"], ["accessibility", "Accessibility"]].filter(([k]) => k !== "resources" || SHOW_FREE_RESOURCES).map(([k, l]) => (
                 <TabLink key={k} to={k} setTab={setTab} style={linkBtn}>{l}</TabLink>
               ))}
             </div>
           </div>
           <div>
-            <h4 style={{ fontSize: 13.5, fontWeight: 650, color: C.ink, margin: "0 0 10px" }}>Business</h4>
-            <div style={{ display: "grid", gap: 7 }}>
+            <h2 style={{ fontSize: 13.5, fontWeight: 650, color: C.ink, margin: "0 0 10px" }}>Business</h2>
+            <div style={{ display: "grid", gap: 9 }}>
               <TabLink to="advertise" setTab={setTab} style={linkBtn}>Advertise</TabLink>
               <TabLink to="advertise" setTab={setTab} style={linkBtn}>Post a job</TabLink>
-              <a href={"mailto:" + BRAND.contactEmail} style={{ fontSize: 13.5, color: C.body, textDecoration: "none" }}>{BRAND.contactEmail}</a>
+              <a href={"mailto:" + BRAND.contactEmail} style={{ fontSize: 13.5, color: C.body, textDecoration: "none", padding: "4.5px 0", margin: "-4.5px 0" }}>{BRAND.contactEmail}</a>
             </div>
           </div>
         </div>
@@ -2142,6 +2694,67 @@ export default function App() {
     }
     if (window.location.pathname !== PATHS[tab]) window.history.replaceState(null, "", PATHS[tab] + window.location.search + window.location.hash);
   }, [tab]);
+  /* Accessibility options: off until turned on, saved in this browser only. */
+  const [a11y, setA11y] = useState(loadA11y);
+  useEffect(() => {
+    saveA11y(a11y);
+    const root = document.documentElement;
+    root.classList.toggle("a11y-focus", !!a11y.focus);
+    root.classList.toggle("a11y-underline", !!a11y.underline);
+    root.classList.toggle("a11y-calm", !!a11y.calm);
+    voice.on = !!a11y.readAloud && voice.ok();
+    voice.rate = a11y.rate || 1;
+    if (!voice.on) voice.stop();
+    if (!a11y.readAloud && !a11y.keys) return;
+    // Read aloud: say what gets focus, and what a click changed.
+    const onFocus = (e) => { if (voice.on) voice.say(describeEl(e.target)); };
+    const onClick = (e) => {
+      if (!voice.on) return;
+      const b = e.target.closest && e.target.closest("[aria-expanded], [aria-pressed]");
+      if (!b) return;
+      setTimeout(() => {
+        if (b.hasAttribute("aria-expanded")) {
+          const open = b.getAttribute("aria-expanded") === "true";
+          voice.say(open ? (b.classList.contains("job-toggle") ? "Opened. Press R to hear the posting, or Tab to the Apply button." : "Expanded.") : "Closed.");
+        } else voice.say(b.getAttribute("aria-pressed") === "true" ? "On." : "Off.");
+      }, 80);
+    };
+    // Single-key shortcuts, never while typing in a field.
+    const onKey = (e) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Escape") { voice.stop(); return; }
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      const act = {
+        "?": () => (voice.on ? voice.say(SHORTCUT_HELP) : setTab("accessibility")),
+        "/": () => { const box = document.getElementById("job-search"); if (box) box.focus(); else voice.say("The search box is on the Jobs page."); },
+        j: () => stepJob(1), k: () => stepJob(-1),
+        h: () => stepHeading(1), H: () => stepHeading(-1),
+        r: readHere, s: () => voice.stop(),
+      }[e.key];
+      if (!act) return;
+      e.preventDefault();
+      act();
+    };
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [a11y, setTab]);
+
+  // Moving to another page takes keyboard and screen reader users to its
+  // heading, so they hear where they've arrived. (Not on the first load.)
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (!arrived.current) { arrived.current = true; return; }
+    const h = document.querySelector("main h1");
+    if (h) { h.setAttribute("tabindex", "-1"); h.focus({ preventScroll: true }); }
+  }, [tab, visit]);
+
   const [subbed, setSubbed] = useState(false);
   const [feed, setFeed] = useState({ jobs: [], loading: true, sample: false, generatedAt: null });
   const [content, setContent] = useState({ issues: ISSUES, resources: RESOURCE_GROUPS });
@@ -2197,6 +2810,7 @@ export default function App() {
     advertise: <AdvertisePage roleTypes={roleTypes} />,
     privacy: <PrivacyPage />,
     about: <AboutPage setTab={setTab} />,
+    accessibility: <AccessibilityPage a11y={a11y} setA11y={setA11y} />,
   };
 
   return (
@@ -2301,10 +2915,54 @@ export default function App() {
           .filters-toggle { display: inline-block; padding: 9px 12px; border: 1px solid ${C.rule}; border-radius: 5px; background: ${C.paper}; color: ${C.ink}; font-family: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
         }
         @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+        /* --- accessibility (December 2026). Invisible unless used. --- */
+        .skip-link { position: absolute; left: 12px; top: -80px; z-index: 100; background: ${C.ink}; color: #fff; padding: 10px 16px; border-radius: 5px; font-size: 14px; font-weight: 600; text-decoration: none; }
+        .skip-link:focus { top: 10px; }
+        main:focus, [tabindex="-1"]:focus { outline: none; }
+        .kb-target:focus { outline: 2px solid ${C.signal}; outline-offset: 4px; }
+        .job-h { margin: 0; font: inherit; }
+        html.a11y-focus *:focus-visible { outline: 3px solid ${C.signal} !important; outline-offset: 3px !important; box-shadow: 0 0 0 7px rgba(11,110,79,.22) !important; }
+        html.a11y-underline header a, html.a11y-underline main a, html.a11y-underline footer a { text-decoration: underline !important; text-underline-offset: 3px; }
+        html.a11y-calm *, html.a11y-calm *::before, html.a11y-calm *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+        .a11y-panel { background: ${C.surface}; border: 1px solid ${C.rule}; border-radius: 6px; margin-top: 14px; }
+        .a11y-row { display: flex; gap: 16px; align-items: center; padding: 14px 18px; }
+        .a11y-row + .a11y-row { border-top: 1px solid ${C.ruleSoft}; }
+        .a11y-label { display: block; font-size: 15px; font-weight: 650; color: ${C.ink}; cursor: pointer; }
+        .a11y-hint { font-size: 13.5px; color: ${C.muted}; line-height: 1.5; margin: 3px 0 0; }
+        .a11y-switch { flex: none; display: inline-flex; align-items: center; gap: 9px; background: none; border: none; padding: 4px; cursor: pointer; font-family: inherit; font-size: 13.5px; font-weight: 600; color: ${C.muted}; }
+        .a11y-track { position: relative; width: 44px; height: 26px; border-radius: 999px; background: ${C.rule}; transition: background-color .15s; }
+        .a11y-knob { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+        .a11y-switch.on { color: ${C.signal}; }
+        .a11y-switch.on .a11y-track { background: ${C.signal}; }
+        .a11y-switch.on .a11y-knob { transform: translateX(18px); }
+        .a11y-switch:disabled { cursor: default; opacity: .55; }
+        .a11y-state { min-width: 2.2em; text-align: left; }
+        .a11y-seg { flex: none; display: inline-flex; border: 1px solid ${C.rule}; border-radius: 6px; overflow: hidden; }
+        .a11y-seg button { background: ${C.surface}; border: none; border-left: 1px solid ${C.rule}; padding: 8px 12px; font-family: inherit; font-size: 13.5px; font-weight: 600; color: ${C.body}; cursor: pointer; }
+        .a11y-seg button:first-child { border-left: none; }
+        .a11y-seg button.on { background: ${C.signal}; color: #fff; }
+        .a11y-seg button:disabled { cursor: default; opacity: .55; }
+        .a11y-btn { flex: none; background: ${C.surface}; border: 1px solid ${C.rule}; border-radius: 5px; padding: 9px 14px; font-family: inherit; font-size: 13.5px; font-weight: 600; color: ${C.ink}; cursor: pointer; }
+        .a11y-btn:disabled { cursor: default; opacity: .55; }
+        .a11y-keys { width: 100%; border-collapse: collapse; margin-top: 14px; background: ${C.surface}; border: 1px solid ${C.rule}; border-radius: 6px; font-size: 14.5px; }
+        .a11y-keys th, .a11y-keys td { text-align: left; vertical-align: top; padding: 11px 16px; border-top: 1px solid ${C.ruleSoft}; line-height: 1.5; color: ${C.body}; }
+        .a11y-keys thead th { border-top: none; font-size: 13px; font-weight: 650; color: ${C.muted}; background: #F6F8F7; }
+        .a11y-keys tbody th { width: 34%; font-weight: 500; white-space: nowrap; }
+        .a11y-keys kbd { white-space: nowrap; display: inline-block; margin: 1px 0; font-family: inherit; font-size: 13px; font-weight: 650; color: ${C.ink}; background: ${C.paper}; border: 1px solid ${C.rule}; border-bottom-width: 2px; border-radius: 4px; padding: 2px 7px; }
+        .a11y-list { margin: 10px 0 0; padding-left: 22px; max-width: 68ch; }
+        .a11y-list li { font-size: 15px; color: ${C.body}; line-height: 1.6; margin-top: 6px; }
+        .a11y-list a { color: ${C.signal}; font-weight: 600; }
+        @media (max-width: 640px) {
+          .a11y-row { padding: 13px 14px; flex-wrap: wrap; }
+          .a11y-keys tbody th { white-space: normal; width: 40%; }
+          .a11y-keys th, .a11y-keys td { padding: 10px 12px; }
+        }
       `}</style>
+      <a href="#main" className="skip-link" onClick={(e) => { e.preventDefault(); const m = document.getElementById("main"); if (m) m.focus(); }}>Skip to main content</a>
       <Header tab={tab} setTab={setTab} />
-      <main style={{ maxWidth: 1180, margin: "0 auto", padding: "34px 20px 0" }}>{pages[tab] || pages.jobs}</main>
+      <main id="main" tabIndex={-1} style={{ maxWidth: 1180, margin: "0 auto", padding: "34px 20px 0" }}>{pages[tab] || pages.jobs}</main>
       <Footer setTab={setTab} />
+      <LiveRegion />
     </div>
   );
 }
