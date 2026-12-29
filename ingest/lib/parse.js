@@ -479,6 +479,40 @@ function dropEmptyBrackets(v) {
   return v.replace(/\(\s*[,\s\-–—]*\)/g, "").replace(/\s{2,}/g, " ").replace(/^[,\s\-–—]+|[,\s\-–—]+$/g, "").trim();
 }
 
+/* Taking words out can also leave "San Francisco or", "/LATAM" or "; UK" behind.
+   Trim separators and joining words off both ends of a place, and unwrap a place
+   that is all one bracket ("(US or Canada)"). Joining words are matched in lower
+   case only at the end, so the state codes in "Portland, OR" and
+   "Indianapolis, IN" are never taken for the words "or" and "in". */
+function tidyEnds(v) {
+  let s = String(v || "").trim(), prev;
+  do {
+    prev = s;
+    s = s.replace(/^(?!\+\s*more$)[,;:/&+\s\-–—]+/, "").replace(/[,;:/&+\s\-–—]+$/, "")
+      .replace(/^(?:[Oo]r|[Aa]nd|[Ii]n|[Ww]ithin|[Aa]cross)(?:\s+the)?(?:\s+|$)/, "")
+      .replace(/\s+(?:or|and|in)(?:\s+the)?$/, "")
+      .trim();
+    if (/^\([^()]*\)$/.test(s)) s = s.slice(1, -1).trim();
+  } while (s !== prev);
+  return s;
+}
+
+/* The country. Taking it out of "Austin, TX, United States" or "Remote (US)" is
+   tidy, but taking it out of "US or Canada", "India or the US" or
+   "Spain; United States" made a role that is open in the US read as a foreign
+   one, and left "or Canada" or "India or the" on the board. So it only comes out
+   where it repeats what the place already says. */
+const US_NAME = String.raw`(?:United States(?: of America)?|U\.S\.A\.?|U\.S\.|USA|US)`;
+const US_ALONE = new RegExp(String.raw`^(?:the\s+)?${US_NAME}(?:\s+only)?$`, "i");
+const US_LEAD = new RegExp(String.raw`^${US_NAME}\s*[-–—:]\s*(?=\S)`, "i");                       // "US - Boston, MA"
+const US_TAIL = new RegExp(String.raw`(?:(?:\s*,|\s+or|\s+and|\s*/|\s+[-–—])\s*\(?${US_NAME}\)?|\s*\(${US_NAME}\))$`, "i"); // "Austin, TX, United States"
+const US_AFTER_STATE = new RegExp(String.raw`\b([A-Z]{2}),\s*${US_NAME}(?=\s*(?:[,;+]|$))`, "g");   // "Seattle, WA, US"
+const US_REGION = /^(?:US\s+)?(?:Northeast|Northwest|Southeast|Southwest|Midwest|Mid-Atlantic|New England|Pacific Northwest|East Coast|West Coast|Gulf Coast)\b/i;
+const ELSEWHERE = /\b(Canada|Mexico|Europe|EMEA|APAC|LATAM|LATM|UK|United Kingdom|Ireland|India|Israel|Global|Worldwide|International|Americas|North America|Anywhere)\b/i;
+const STATE_CODES = new Set(Object.values(US_STATES));
+const isUSPlace = (p) => STATE_CODES.has((p.match(/,\s*([A-Z]{2})$/) || [])[1]) || STATE_CODES.has(p)
+  || Object.prototype.hasOwnProperty.call(US_STATES, p.toLowerCase()) || US_REGION.test(p);
+
 export function cleanLocation(raw, isRemoteFlag) {
   let s = htmlToText(raw || "").replace(/\s*\|\s*/g, ", ").trim();
   if (!s) return isRemoteFlag ? "Remote — US" : "Location not listed";
@@ -486,20 +520,43 @@ export function cleanLocation(raw, isRemoteFlag) {
   const remote = /\bremote\b|\bwork from home\b|\bwfh\b|\bdistributed\b|\banywhere\b/i.test(s) || isRemoteFlag;
   s = s.replace(/\b(remote|hybrid|on-?site|in-?office)\b[\s,\-–—]*/gi, "").trim();
   // Bullets and semicolons separate places; taking the mode words out can leave
-  // "Denver, CO - ; New York, NY -" or a lone ";". Tidy each place, drop empty ones.
-  s = s.replace(/[•·]/g, ";").split(";").map((x) => x.replace(/^[,\s\-–—]+|[,\s\-–—]+$/g, "").trim()).filter(Boolean).join("; ");
+  // "Denver, CO - ; New York, NY -", a lone ";" or "San Francisco or". Tidy each
+  // place, drop empty ones, and close up doubled commas ("Chicago, , Bolingbrook").
+  s = s.replace(/,(?:\s*,)+/g, ",").replace(/[•·]/g, ";").split(";").map(tidyEnds).filter(Boolean).join("; ");
   s = dropEmptyBrackets(s.replace(/^[,\s\-–—]+|[,\s\-–—]+$/g, ""));
+  s = s.replace(US_AFTER_STATE, (m, st) => (STATE_CODES.has(st) ? st : m));
 
-  // Trim long multi-city strings to the first two.
+  // Trim long multi-city strings to the first two, keeping the US in view when
+  // the rest of the list is abroad.
   const parts = s.split(/\s*(?:;|,(?=\s*[A-Z][a-z]))\s*/).filter(Boolean);
   // Joined with "; " so a city named like a state ("New York") isn't shortened to "NY" below.
-  if (parts.length > 3) s = parts.slice(0, 2).join("; ") + " + more";
+  if (parts.length > 3) {
+    const named = parts.filter((p) => !US_ALONE.test(tidyEnds(p)));
+    const usToo = named.length && named.length < parts.length && !named.every(isUSPlace);
+    s = (usToo ? [named[0], "US"] : (named.length ? named : parts).slice(0, 2)).join("; ") + " + more";
+  }
 
   for (const [name, abbr] of Object.entries(US_STATES)) {
-    const re = new RegExp(`,\\s*${name}\\b`, "i");
+    // "Buffalo, New York" → "Buffalo, NY", but "Boston, MA, New York, NY" keeps its city.
+    const re = new RegExp(`,\\s*${name}\\b(?!\\s*,\\s*[A-Z]{2}\\b)`, "i");
     if (re.test(s)) s = s.replace(re, ", " + abbr);
   }
-  s = dropEmptyBrackets(s.replace(/,?\s*(United States|USA|US)\b/i, "").replace(/[,\s]+$/, ""));
+
+  const more = / \+ more$/.test(s);
+  if (more) s = s.slice(0, -" + more".length);
+  let places = s.split(/\s*;\s*/).map((p) => {
+    let text = tidyEnds(p.replace(US_LEAD, "")), us = false;
+    const rest = tidyEnds(text.replace(US_TAIL, ""));
+    // "Austin, TX, United States", "Culver City, United States": the place says it already.
+    if (rest !== text && rest && (isUSPlace(rest) || !(ELSEWHERE.test(rest) || /[/&]|\b(?:or|and)\b/.test(rest)))) { text = rest; us = true; }
+    return { text, us: us || isUSPlace(text) };
+  }).filter((p) => p.text);
+  // A lone "United States" next to US places repeats them; next to "Canada" or
+  // "Spain" it is the news, so it stays.
+  const others = places.filter((p) => !US_ALONE.test(p.text));
+  if (others.length < places.length && others.every((p) => p.us)) places = others;
+  s = dropEmptyBrackets(places.map((p) => p.text).join("; ").replace(/\b(?:United States(?: of America)?|USA)\b|\bU\.S\.(?:A\.)?/g, "US"));
+  if (s && more) s += " + more";
 
   if (!s) return remote ? "Remote — US" : "Location not listed";
   return remote ? `Remote — ${s}` : s;
@@ -515,6 +572,21 @@ export function workMode(locationRaw, text, remoteFlag) {
 }
 
 /* --- misc ---------------------------------------------------------------- */
+
+/* Browsers only agree on ISO 8601 dates. Recruitee sends "2026-11-04 15:43:33 UTC",
+   which Chrome reads but Safari on iPhone may not (a space where the T should be),
+   and then the board can't say how old the role is. A date that isn't ISO already is
+   rewritten as one; ISO dates pass through untouched, so the board file doesn't
+   change for them. */
+const ISO_DATE = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d))?$/;
+export function isoDate(v) {
+  if (v == null || v === "") return null;
+  if (typeof v === "number") return Number.isFinite(v) ? new Date(v).toISOString() : null;
+  const s = String(v).trim();
+  if (ISO_DATE.test(s)) return s;
+  const t = new Date(/^\d{4}-\d\d-\d\d \d/.test(s) ? s.replace(" ", "T").replace(/\s*UTC$/i, "Z") : s).getTime();
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
 
 export function daysSince(iso) {
   if (!iso) return 0;
