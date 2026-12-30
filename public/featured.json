@@ -1,0 +1,7 @@
+{
+  "_how": "Paid featured slots and jobs added by hand (free postings from the form). The site reads this file on every visit, so a change is live about two minutes after you save it on GitHub; no refresh needed. Put entries in the feature or listings list, copying the examples below. Every entry needs an until date (YYYY-MM-DD) and disappears by itself after that day.",
+  "_feature_example": { "company": "Acme", "titleContains": "Customer Success Manager", "since": "2027-01-05", "until": "2027-02-04" },
+  "_listing_example": { "title": "Customer Success Manager", "company": "Acme", "applyUrl": "https://acme.com/careers/123", "location": "Austin, TX", "mode": "Hybrid", "family": "Customer Success", "min": 90000, "max": 120000, "summary": "One or two sentences about the role.", "featured": false, "postedAt": "2027-01-05", "until": "2027-02-04" },
+  "feature": [],
+  "listings": []
+}

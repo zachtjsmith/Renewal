@@ -845,10 +845,23 @@ const ABOUT_LD = {
   },
 };
 
+/* Other spellings of the board that should keep working. */
+const PATH_ALIASES = { "/jobs": "jobs", "/index.html": "jobs" };
+const normPath = (pathname) => String(pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";
+
 function tabFromPath(pathname) {
-  const p = String(pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";
-  const k = Object.keys(PATHS).find((key) => PATHS[key] === p);
+  const p = normPath(pathname);
+  const k = Object.keys(PATHS).find((key) => PATHS[key] === p) || PATH_ALIASES[p];
   return !k || (k === "resources" && !SHOW_FREE_RESOURCES) ? "jobs" : k;
+}
+
+/* An address that isn't a page (a typo, an old link) used to show the whole
+   board, and Google counts copies like that as "soft 404s". It now gets a
+   "Page not found" page with a noindex tag, which is Google's advice for
+   single-page sites whose server answers every address with the app. */
+function isPagePath(pathname) {
+  const p = normPath(pathname);
+  return Object.values(PATHS).includes(p) || Object.prototype.hasOwnProperty.call(PATH_ALIASES, p);
 }
 
 /* A link to another tab. It's a real link, so it can be opened in a new tab,
@@ -2307,6 +2320,21 @@ function PrivacyPage() {
   );
 }
 
+/* --- not found ----------------------------------------------------------- */
+function NotFoundPage({ setTab }) {
+  const btn = { borderRadius: 5, padding: "10px 18px", fontSize: 14, fontWeight: 600, fontFamily: FONT };
+  return (
+    <div style={{ maxWidth: 780 }}>
+      <PageHead title="Page not found" sub="There's no page at this address. The link may have a typo, or the page may have moved." />
+      <div style={{ display: "flex", gap: 11, flexWrap: "wrap" }}>
+        <TabLink to="jobs" setTab={setTab} style={{ ...btn, background: C.signal, color: "#fff", border: "1px solid " + C.signal }}>Browse customer success jobs</TabLink>
+        <TabLink to="about" setTab={setTab} style={{ ...btn, background: C.surface, color: C.ink, border: "1px solid " + C.rule }}>About Renewal</TabLink>
+      </div>
+      <p style={{ fontSize: 15, color: C.body, lineHeight: 1.65, margin: "22px 0 0", maxWidth: "68ch" }}>Looking for roles in a particular place? Search it on the board, for example "Austin, TX" or "Remote".</p>
+    </div>
+  );
+}
+
 /* --- about --------------------------------------------------------------- */
 /* Who we are and why the board exists, at www.renewalcs.com/about. App gives
    it its own title, search description and structured data, so it can rank
@@ -2651,6 +2679,7 @@ function Footer({ setTab }) {
 /* --- app ----------------------------------------------------------------- */
 export default function App() {
   const [tab, setTabState] = useState(() => tabFromPath(window.location.pathname));
+  const [lost, setLost] = useState(() => !isPagePath(window.location.pathname)); // an address that isn't a page
   const [visit, setVisit] = useState(0); // bumps on every move, so the board re-reads its link
 
   // Switching tabs updates the address bar, so the link can be copied or
@@ -2658,6 +2687,7 @@ export default function App() {
   const setTab = useCallback((k) => {
     const next = PATHS[k] ? k : "jobs";
     setTabState(next);
+    setLost(false);
     setVisit((v) => v + 1);
     if (window.location.pathname !== PATHS[next] || window.location.search) window.history.pushState(null, "", PATHS[next]);
     window.scrollTo(0, 0);
@@ -2665,7 +2695,7 @@ export default function App() {
 
   // The browser's back and forward buttons move between tabs.
   useEffect(() => {
-    const onPop = () => { setTabState(tabFromPath(window.location.pathname)); setVisit((v) => v + 1); };
+    const onPop = () => { setTabState(tabFromPath(window.location.pathname)); setLost(!isPagePath(window.location.pathname)); setVisit((v) => v + 1); };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -2673,6 +2703,23 @@ export default function App() {
   // Each tab gets its own page title and canonical address for search
   // engines; odd addresses (/Advertise/, /jobs) are tidied to the real one.
   useEffect(() => {
+    let robots = document.querySelector('meta[name="robots"]');
+    if (lost) {
+      // Keep the address as typed, and ask search engines not to list it.
+      document.title = "Page not found — Renewal";
+      if (!robots) {
+        robots = document.createElement("meta");
+        robots.setAttribute("name", "robots");
+        document.head.appendChild(robots);
+      }
+      robots.setAttribute("content", "noindex");
+      const canon = document.querySelector('link[rel="canonical"]');
+      if (canon) canon.remove();
+      const oldLd = document.getElementById("ld-about");
+      if (oldLd) oldLd.remove();
+      return;
+    }
+    if (robots) robots.remove();
     document.title = TITLES[tab] || TITLES.jobs;
     let link = document.querySelector('link[rel="canonical"]');
     if (!link) {
@@ -2693,7 +2740,7 @@ export default function App() {
       document.head.appendChild(ld);
     }
     if (window.location.pathname !== PATHS[tab]) window.history.replaceState(null, "", PATHS[tab] + window.location.search + window.location.hash);
-  }, [tab]);
+  }, [tab, lost]);
   /* Accessibility options: off until turned on, saved in this browser only. */
   const [a11y, setA11y] = useState(loadA11y);
   useEffect(() => {
@@ -2959,8 +3006,8 @@ export default function App() {
         }
       `}</style>
       <a href="#main" className="skip-link" onClick={(e) => { e.preventDefault(); const m = document.getElementById("main"); if (m) m.focus(); }}>Skip to main content</a>
-      <Header tab={tab} setTab={setTab} />
-      <main id="main" tabIndex={-1} style={{ maxWidth: 1180, margin: "0 auto", padding: "34px 20px 0" }}>{pages[tab] || pages.jobs}</main>
+      <Header tab={lost ? null : tab} setTab={setTab} />
+      <main id="main" tabIndex={-1} style={{ maxWidth: 1180, margin: "0 auto", padding: "34px 20px 0" }}>{lost ? <NotFoundPage setTab={setTab} /> : pages[tab] || pages.jobs}</main>
       <Footer setTab={setTab} />
       <LiveRegion />
     </div>
