@@ -160,6 +160,7 @@ settings → Add a domain** and follow the DNS steps. HTTPS is automatic and fre
 | Refresh the jobs now | Actions → Run workflow → `ingest` |
 | Check for dead company boards | Actions → Run workflow → `verify` |
 | Add companies | Edit `ingest/companies.js` |
+| Keep an employer off the board | Add a line, with the reason, to `LEFT_OUT` in `ingest/companies.js` |
 | Post a newsletter issue | Edit `public/content.json` |
 | Add a resource video | Edit `public/content.json` |
 | Feature a paid listing | Edit `public/featured.json` |

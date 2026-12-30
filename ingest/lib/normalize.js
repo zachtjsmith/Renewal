@@ -11,6 +11,7 @@ import {
   cleanLocation, workMode, daysSince, titleCase, isoDate,
 } from "./parse.js";
 import { classify, segment, seniority } from "./classify.js";
+import { leftOut } from "../companies.js";
 import { SOURCE_LABEL } from "../adapters.js";
 
 export const DROP = {
@@ -21,6 +22,7 @@ export const DROP = {
   SHALLOW_URL: "apply link was a homepage",
   LIST_URL: "apply link was a jobs list, not this role",
   BAD_GEO: "outside covered geography",
+  LEFT_OUT: "left out on purpose (companies.js)",
 };
 
 /* An Apply button has exactly one job: land the person on THIS role's posting.
@@ -194,6 +196,9 @@ export function normalize(raw, company, opts = {}) {
 
   const title = titleCase(raw.title);
   const text = raw.plain && raw.plain.length > 200 ? raw.plain : htmlToText(raw.html);
+
+  /* 0. employers and titles left out on purpose: see LEFT_OUT in companies.js */
+  if (leftOut(company, title)) return { drop: DROP.LEFT_OUT };
 
   /* 1. is this even a CS job */
   const verdict = classify({ title, department: raw.department, text });
