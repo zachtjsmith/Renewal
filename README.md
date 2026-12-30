@@ -43,6 +43,12 @@ starter. Tokens go stale when companies switch ATS, so run `npm run verify`
 first and delete anything reported dead. Then grow the list — this is the real
 asset of the business, not the code.
 
+Employers whose postings use customer success titles for a different job (sales
+recruiting, front-desk roles), or that post on someone else's behalf, go in
+`LEFT_OUT` in the same file, one line each with the reason. A line without
+`titles` keeps the whole board off; with `titles`, only matching roles are left
+out. The nightly refresh logs them as "left out on purpose".
+
 To find a token, open a company's careers page and look at where Apply sends you:
 
 | ATS | URL you'll see | Token |

@@ -14,6 +14,7 @@ import {
 } from "./lib/parse.js";
 import { classify, segment } from "./lib/classify.js";
 import { normalize, isDeepLink, applyLinkQuality, homepageOf } from "./lib/normalize.js";
+import { allCompanies, leftOut, LEFT_OUT } from "./companies.js";
 import { dedupe, titleKey, companyKey, urlKey, displayTitle } from "./lib/dedupe.js";
 import { mightMatch, INCLUDE } from "./lib/classify.js";
 import { fnv1a, pool, laneOrder, liveKeys } from "./lib/pace.js";
@@ -547,6 +548,30 @@ console.log("── structured country and workplace ──");
   const hyb = normalize({ ...GH_RAW, locationRaw: "Boston, MA", remoteFlag: true, workplace: "Hybrid" }, company);
   eq("explicit workplace beats a remote flag", hyb.job && hyb.job.mode, "Hybrid");
   ok("no 'days ago' stored (keeps nightly diffs small)", !("posted" in normalize(GH_RAW, company).job));
+}
+
+console.log("── boards left out on purpose ──");
+{
+  const LEFT = "left out on purpose (companies.js)";
+  const swept = new Set(allCompanies().map((c) => `${c.ats}:${c.token.toLowerCase()}`));
+  for (const b of LEFT_OUT.filter((b) => !b.titles)) ok(`never swept: ${b.ats}:${b.token}`, !swept.has(`${b.ats}:${b.token}`));
+  ok("a board left out by title is still swept", swept.has("greenhouse:veterinaryemergencygroupst"));
+  ok("every other board is still swept", swept.size > 27000, `${swept.size} boards`);
+
+  const ao = { ats: "lever", token: "aogarciaagency", name: "AO Garcia Agency" };
+  const aoRaw = { ...GH_RAW, title: "Work From Home Client Retention Associate", department: "", applyUrl: "https://jobs.lever.co/aogarciaagency/2654d583-5c5a-4355-baeb-5ee1503f851a/apply", postingUrl: "https://jobs.lever.co/aogarciaagency/2654d583-5c5a-4355-baeb-5ee1503f851a" };
+  eq("anything from a board left out whole is dropped", normalize(aoRaw, ao).drop, LEFT);
+  ok("token case doesn't matter", leftOut({ ats: "lever", token: "AOGarciaAgency" }, "Client Success Associate"));
+  ok("the same token on another ATS is a different board", !leftOut({ ats: "greenhouse", token: "aogarciaagency" }, "Client Success Associate"));
+
+  const veg = { ats: "greenhouse", token: "veterinaryemergencygroupst", name: "Veterinary Emergency Group (VEG)" };
+  const vegRaw = { ...GH_RAW, title: "Customer Experience Coordinator (Per Diem) - Houston, TX (Baybrook)", department: "Customer Experience", applyUrl: "https://boards.greenhouse.io/veterinaryemergencygroupst/jobs/6117584004", postingUrl: "https://boards.greenhouse.io/veterinaryemergencygroupst/jobs/6117584004" };
+  eq("front-desk role at the vet chain left out", normalize(vegRaw, veg).drop, LEFT);
+  ok("the vet chain's product role stays", !!normalize({ ...vegRaw, title: "Data Product Manager", department: "Technology" }, veg).job);
+  const elsewhere = normalize({ ...GH_RAW, title: "Customer Experience Coordinator", department: "Customer Experience" }, company);
+  ok("the same title at any other employer is unaffected", !!elsewhere.job, elsewhere.drop);
+  ok("ordinary boards unaffected", !leftOut(company, "Customer Success Manager"));
+  ok("every line says why", LEFT_OUT.every((b) => b.why && b.why.length > 20));
 }
 
 console.log("── bad apply links are dropped ──");

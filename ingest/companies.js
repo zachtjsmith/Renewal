@@ -112,18 +112,45 @@ export function loadOpenCompanies() {
   return out;
 }
 
+/* ============================================================================
+   Boards left out on purpose
+   ----------------------------------------------------------------------------
+   Employers whose postings use customer success words for a different job, or
+   that post jobs on someone else's behalf, so Apply doesn't reach the employer.
+   Found on the live board on 29 December 2026; each line says why.
+   A board with no "titles" is never swept. A board with "titles" is swept as
+   usual and only postings whose title matches are left out, so the employer's
+   other roles stay. To bring a board back, delete its line.
+   ========================================================================== */
+export const LEFT_OUT = [
+  { ats: "lever", token: "aogarciaagency", why: "AO Garcia Agency: insurance sales recruiting (American Income Life / Globe Life network) under client success, retention and onboarding titles" },
+  { ats: "lever", token: "jobgether", why: "Jobgether: posts roles on behalf of other companies, so Apply goes to Jobgether, not the employer" },
+  { ats: "workable", token: "jobgether", why: "Jobgether's Workable board, as above" },
+  { ats: "greenhouse", token: "axsometherapeutics", why: "Axsome Therapeutics: pharmaceutical sales reps (Specialty Account Manager)" },
+  { ats: "lever", token: "sunsrce", why: "SunSource: industrial parts distributor whose account managers are territory sales reps" },
+  { ats: "greenhouse", token: "veterinaryemergencygroupst", titles: /\bcustomer experience\b/i, why: "Veterinary Emergency Group: animal-hospital front desk (Customer Experience Coordinator); its other roles stay" },
+];
+const boardKey = (ats, token) => `${ats}:${String(token || "").toLowerCase()}`;
+const LEFT_OUT_BY_BOARD = new Map(LEFT_OUT.map((b) => [boardKey(b.ats, b.token), b]));
+
+/** Is this posting left out on purpose? (Its whole board, or its title on a listed board.) */
+export function leftOut(company, title = "") {
+  const b = company && LEFT_OUT_BY_BOARD.get(boardKey(company.ats, company.token));
+  return !!b && (!b.titles || b.titles.test(String(title)));
+}
+
 /**
  * Every board to sweep: curated first, then the open list, one entry per
- * ats+slug.
+ * ats+slug, minus the boards left out whole.
  */
 export function allCompanies({ curatedOnly = false } = {}) {
   const seen = new Map();
-  for (const c of COMPANIES) seen.set(`${c.ats}:${c.token.toLowerCase()}`, c);
+  for (const c of COMPANIES) seen.set(boardKey(c.ats, c.token), c);
   if (!curatedOnly) {
     for (const c of loadOpenCompanies()) {
-      const k = `${c.ats}:${c.token.toLowerCase()}`;
+      const k = boardKey(c.ats, c.token);
       if (!seen.has(k)) seen.set(k, c);
     }
   }
-  return [...seen.values()];
+  return [...seen.values()].filter((c) => { const b = LEFT_OUT_BY_BOARD.get(boardKey(c.ats, c.token)); return !b || b.titles; });
 }
