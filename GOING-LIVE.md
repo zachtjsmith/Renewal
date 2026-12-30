@@ -162,7 +162,7 @@ settings → Add a domain** and follow the DNS steps. HTTPS is automatic and fre
 | Add companies | Edit `ingest/companies.js` |
 | Post a newsletter issue | Edit `public/content.json` |
 | Add a resource video | Edit `public/content.json` |
-| Feature a paid listing | Edit `featured.json` |
+| Feature a paid listing | Edit `public/featured.json` |
 | Change wording or prices | Edit `src/App.jsx` |
 
 ---
@@ -432,7 +432,7 @@ Everything has a browser route and a terminal route. Use whichever suits you.
 | Drop salary-less roles | Actions → Run workflow → `ingest-strict` | `npm run ingest -- --strict` |
 | Post a newsletter issue | Edit `public/content.json` | `npm run newsletter` |
 | Add a resource video | Edit `public/content.json` | same |
-| Feature a paid listing | Edit `featured.json` | same |
+| Feature a paid listing | Edit `public/featured.json` | same |
 | Preview a change | Commit, wait ~90s | `npm run dev` |
 | Check nothing broke | The Action runs tests for you | `npm test` |
 

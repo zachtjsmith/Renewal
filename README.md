@@ -121,11 +121,17 @@ are never used for it, so nobody gets sent to Greenhouse's homepage.
 
 ## Selling ad space
 
-`featured.json` is the paid inventory. Add an entry, rerun the ingest, and that
-role is pinned to the top of the board with the amber treatment:
+`public/featured.json` is the paid inventory. The site reads it on every visit,
+so an entry is live about two minutes after you save it (no refresh needed),
+and drops off by itself after its `until` date. Pin a role already on the board
+with the amber treatment, or add a job that isn't in the feed:
 
 ```json
-{ "matches": [{ "company": "Ramp", "titleContains": "Customer Success" }] }
+{
+  "feature":  [{ "company": "Ramp", "titleContains": "Customer Success", "since": "2027-01-05", "until": "2027-02-04" }],
+  "listings": [{ "title": "Customer Success Manager", "company": "Acme", "applyUrl": "https://acme.com/careers/123",
+                 "location": "Austin, TX", "mode": "Hybrid", "min": 90000, "max": 120000, "until": "2027-02-04" }]
+}
 ```
 
 Delete it after 30 days. When you're doing enough volume to hate doing that by
@@ -207,7 +213,7 @@ src/App.jsx           the site
 public/jobs.json      generated nightly — do not edit by hand
 public/content.json   newsletter issues + free resources — edit this freely
 public/images/covers/ product cover images
-featured.json         paid placements
+public/featured.json  paid placements and hand-added jobs
 ingest/
   companies.js        the board list — your actual asset
   adapters.js         one function per ATS
