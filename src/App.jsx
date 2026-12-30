@@ -1671,7 +1671,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
         </div>
 
         <aside className="board-rail" style={{ width: 300, flex: "0 0 300px" }}>
-          <div style={{ display: "grid", gap: 16, position: "sticky", top: 82 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16, position: "sticky", top: 82 }}>
             <RailSlot slot={AD_SLOTS[0]}>
               <div className="rail-card">
                 <h4 className="rail-title">Hiring now</h4>
@@ -2920,7 +2920,7 @@ export default function App() {
         .rail-card { background: ${C.surface}; border: 1px solid ${C.rule}; border-radius: 6px; padding: 20px; }
         .rail-title { margin: 0; font-size: 16px; font-weight: 700; color: ${C.ink}; letter-spacing: -0.02em; }
         .rail-text { font-size: 13.5px; color: ${C.body}; line-height: 1.5; margin: 6px 0 12px; }
-        .hire-list { display: grid; gap: 2px; }
+        .hire-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; } /* a long company name is cut short ("…"), never widens the rail */
         .hire-row { display: flex; align-items: center; gap: 11px; width: 100%; background: none; border: 1px solid transparent; padding: 6px 6px; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 14px; color: ${C.ink}; text-align: left; }
         .hire-row.on { background: ${C.signalSoft}; border-color: #CBE2D8; }
         .hire-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
