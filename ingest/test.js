@@ -10,7 +10,7 @@
 
 import {
   parseSalaryFromText, parseBook, parseVariable, parseStack,
-  cleanLocation, extractDetail,
+  cleanLocation, extractDetail, isoDate,
 } from "./lib/parse.js";
 import { classify, segment } from "./lib/classify.js";
 import { normalize, isDeepLink, applyLinkQuality, homepageOf } from "./lib/normalize.js";
@@ -348,6 +348,63 @@ eq("strips hybrid label", cleanLocation("Hybrid - New York, NY", false), "New Yo
 eq("bare city survives", cleanLocation("San Francisco", false), "San Francisco");
 eq("empty + remote flag", cleanLocation("", true), "Remote — US");
 
+console.log("── location: nothing left dangling, and the US never hidden ──");
+for (const [raw, remote, want] of [
+  ["Remote (US)", true, "Remote — US"],
+  ["Remote, United States", true, "Remote — US"],
+  ["Remote in the US", true, "Remote — US"],
+  ["Remote/US", true, "Remote — US"],
+  ["Austin, Texas, United States", false, "Austin, TX"],
+  ["New York, NY, USA", false, "New York, NY"],
+  ["San Francisco, United States", false, "San Francisco"],
+  ["San Francisco or Remote", true, "Remote — San Francisco"],
+  ["San Francisco, CA or Remote (US)", true, "Remote — San Francisco, CA"],
+  ["Remote - US/LATAM", true, "Remote — US/LATAM"],
+  ["Remote - India or the US", true, "Remote — India or the US"],
+  ["Remote - US or Canada", true, "Remote — US or Canada"],
+  ["Remote (US or Canada)", true, "Remote — US or Canada"],
+  ["Remote - Canada/US", true, "Remote — Canada/US"],
+  ["US and Canada", false, "US and Canada"],
+  ["Spain; United Kingdom; United States", false, "Spain; United Kingdom; US"],
+  ["Canada; United States", false, "Canada; US"],
+  ["Remote, US; Remote, Canada", true, "Remote — US; Canada"],
+  ["Toronto, ON; United States", false, "Toronto, ON; US"],
+  ["New York, NY; United States", false, "New York, NY"],
+  ["Remote; US - Boston, MA; US - Houston, TX", true, "Remote — Boston, MA; Houston, TX"],
+  ["Remote - Americas (US, Canada, LATAM)", true, "Remote — Americas (US, Canada, LATAM)"],
+  ["Chicago, , Bolingbrook, IL", false, "Chicago, Bolingbrook, IL"],
+  ["New York (Hybrid)", false, "New York"],
+  ["Portland, OR", false, "Portland, OR"],
+  ["Indianapolis, IN", false, "Indianapolis, IN"],
+  ["Orlando, Florida", false, "Orlando, FL"],
+  ["United States", false, "Location not listed"],
+  ["Florida, USA; Georgia, USA; Texas, USA; Ohio, USA", true, "Remote — Florida; Georgia + more"],
+  ["London; Dublin; Paris; United States", false, "London; US + more"],
+  ["Boston, MA, New York, NY", false, "Boston, MA, New York, NY"],
+  ["Buffalo, New York, United States", false, "Buffalo, NY"],
+  ["Seattle, WA, US; Palo Alto, CA, US", false, "Seattle, WA; Palo Alto, CA"],
+  ["Boston, MA (U.S.)", false, "Boston, MA"],
+  ["Northeast - United States; Southeast - United States", true, "Remote — Northeast; Southeast"],
+  ["Culver City, United States; US - United States", false, "Culver City"],
+  ["Remote: Home-based (Central US preferred)", true, "Remote — Home-based (Central US preferred)"],
+  ["Remote - US East Coast & Europe", true, "Remote — US East Coast & Europe"],
+  // the old rule took "us" off the end of any word: "Columb, OH", "Corp Christi", "Limassol, Cypr"
+  ["Columbus, OH", false, "Columbus, OH"],
+  ["Columbus, Ohio, United States", false, "Columbus, OH"],
+  ["Remote - Corpus Christi, Texas", true, "Remote — Corpus Christi, TX"],
+  ["Emmaus, PA", false, "Emmaus, PA"],
+  ["HQ Campus", false, "HQ Campus"],
+]) eq(`  ${raw}`, cleanLocation(raw, remote), want);
+
+console.log("── dates every browser can read ──");
+eq("Recruitee's date made ISO", isoDate("2026-11-04 15:43:33 UTC"), "2026-11-04T15:43:33.000Z");
+eq("ISO with an offset untouched", isoDate("2026-10-01T12:00:00-04:00"), "2026-10-01T12:00:00-04:00");
+eq("ISO with milliseconds untouched", isoDate("2026-08-24T22:36:09.456+00:00"), "2026-08-24T22:36:09.456+00:00");
+eq("a date alone untouched", isoDate("2026-12-01"), "2026-12-01");
+eq("milliseconds since 1970 made ISO", isoDate(1793807013000), "2026-11-04T15:43:33.000Z");
+eq("nonsense is null", isoDate("not a date"), null);
+eq("empty is null", isoDate(""), null);
+
 /* ========================================================================== */
 console.log("\n── apply links ──");
 for (const [url, want] of [
@@ -510,6 +567,11 @@ console.log("── strict mode still available ──");
 console.log("── freshness ──");
 ok("120-day-old kept (ATS feeds only list open roles)", !!normalize({ ...GH_RAW, postedAt: new Date(Date.now() - 120 * 86400000).toISOString() }, company).job);
 ok("200-day-old dropped", normalize({ ...GH_RAW, postedAt: new Date(Date.now() - 200 * 86400000).toISOString() }, company).drop === "older than max age");
+{
+  const d = new Date(Date.now() - 20 * 86400000), pad = (n) => String(n).padStart(2, "0");
+  const recruitee = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} 15:43:33 UTC`;
+  eq("a Recruitee-style date is stored as ISO", normalize({ ...GH_RAW, postedAt: recruitee }, company).job.postedAt, recruitee.replace(" ", "T").replace(" UTC", ".000Z"));
+}
 
 console.log("── geography ──");
 for (const [loc, shouldDrop] of [
@@ -517,6 +579,14 @@ for (const [loc, shouldDrop] of [
   ["Remote - United States", false], ["Toronto, ON", false],
   ["London, UK", true], ["Bengaluru, India", true], ["Berlin", true],
   ["Remote - EMEA", true], ["Remote (US or UK)", false],
+  // places abroad the first list missed (all seen on the board in December 2026)
+  ["Limassol, Cyprus", true], ["Sofia, Bulgaria", true], ["Gurugram", true], ["Remote - Pakistan", true],
+  ["Tallinn, Harjumaa", true], ["Herzliya", true], ["Brasil", true], ["Bogotá, Colombia", true], ["México", true],
+  ["Remoto", true], ["Remote - Latin America", true], ["Costa Rica", true], ["Florianópolis, SC, Brazil", true],
+  // US and Canadian towns that share a name with somewhere abroad stay
+  ["Vienna, VA", false], ["Athens, GA", false], ["Dublin, CA", false], ["Paris, TX", false], ["London, ON", false],
+  ["Albuquerque, New Mexico", false], ["Malta, NY", false], ["Peru, IN", false], ["Manchester, NH", false],
+  ["Remote - Americas", false], ["Remote - Global", false],
 ]) {
   const r = normalize({ ...GH_RAW, locationRaw: loc, remoteFlag: /remote/i.test(loc) }, company);
   ok(`  "${loc}"`, (r.drop === "outside covered geography") === shouldDrop, r.drop || "kept");
