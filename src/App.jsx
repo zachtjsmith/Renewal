@@ -795,8 +795,39 @@ function PageHead({ title, sub }) {
    image and analytics), public/robots.txt and public/sitemap.xml, and the
    redirect at the top of netlify.toml. */
 const SITE_URL = "https://www.renewalcs.com";
-const PATHS = { jobs: "/", newsletter: "/newsletter", templates: "/templates", resources: "/resources", advertise: "/advertise", privacy: "/privacy", about: "/about", accessibility: "/accessibility" };
+
+/* --- work-mode pages ---------------------------------------------------------
+   Remote, hybrid and onsite customer success jobs, each at its own address for
+   the searches people make on Google ("remote customer success jobs"). Each is
+   the board itself, opened on that work mode with the seven customer success
+   role types, with its own heading, page title, description and live numbers.
+   "Browse customer success jobs" under the board links to all three, which is
+   how visitors and Google find them; each address is also in
+   public/sitemap.xml. The pay median counts US roles only, because Canadian
+   roles post in Canadian dollars and the board doesn't record the currency. */
+const CS_RANGE = "from CSM and account management to TAM, onboarding, renewals, CS ops and leadership";
+const modePage = (mode, description) => {
+  const word = mode.toLowerCase();
+  return {
+    key: "cs-" + word, path: "/customer-success-jobs/" + word, link: mode, mode, csOnly: true, payLabel: "median US pay",
+    h1: `${mode} customer success jobs`, title: `${mode} customer success jobs — Renewal`, description,
+    lead: (v) => <>{v.n} {word} customer success roles at {v.cos} {v.cosWord}, {CS_RANGE}.</>,
+  };
+};
+const LANDINGS = [
+  modePage("Remote", "Remote customer success jobs: CSM, account manager, TAM, onboarding and renewals roles, with pay shown wherever the employer published it."),
+  modePage("Hybrid", "Hybrid customer success jobs, part home and part office: CSM, account manager, TAM and onboarding roles, with pay shown wherever it's published."),
+  modePage("Onsite", "Onsite, in-office customer success jobs: CSM, account manager, TAM and onboarding roles, with pay shown wherever the employer published it."),
+];
+const LANDING_BY_KEY = Object.fromEntries(LANDINGS.map((l) => [l.key, l]));
+/* The view a page opens with, and what "Clear filters" goes back to. */
+const startOf = (l) => ({ q: (l && l.q) || "", family: (l && l.family) || "All roles", mode: (l && l.mode) || "Any", csOnly: !!(l && l.csOnly) });
+const filterOf = (s) => ({ family: s.family, mode: s.mode, segment: "Any", minPay: 0, payOnly: false, newOnly: false, csOnly: s.csOnly, company: null });
+const fromLandings = (field) => Object.fromEntries(LANDINGS.map((l) => [l.key, l[field]]));
+
+const PATHS = { jobs: "/", newsletter: "/newsletter", templates: "/templates", resources: "/resources", advertise: "/advertise", privacy: "/privacy", about: "/about", accessibility: "/accessibility", ...fromLandings("path") };
 const TITLES = {
+  ...fromLandings("title"),
   jobs: "Customer success jobs for CSMs, AMs and TAMs — Renewal",
   newsletter: "The Friday roundup newsletter — Renewal",
   templates: "Customer success templates — Renewal",
@@ -810,6 +841,7 @@ const TITLES = {
 /* What search engines show under each page's title. The home page's matches
    the description in index.html. Keep each under about 155 characters. */
 const DESCRIPTIONS = {
+  ...fromLandings("description"),
   jobs: "Customer success jobs and the roles around them: account managers, TAMs, solutions engineers and product people. Pay shown wherever the employer published it.",
   newsletter: "The Friday roundup, a weekly email of the customer success roles worth a look, is coming soon. Until then, every role is on the board.",
   templates: "Customer success templates from Baseline: health scorecards, QBR decks, onboarding playbooks, renewal scripts and success plans that work as one system.",
@@ -846,7 +878,7 @@ const ABOUT_LD = {
 };
 
 /* Other spellings of the board that should keep working. */
-const PATH_ALIASES = { "/jobs": "jobs", "/index.html": "jobs" };
+const PATH_ALIASES = { "/jobs": "jobs", "/index.html": "jobs", "/customer-success-jobs": "jobs" };
 const normPath = (pathname) => String(pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";
 
 function tabFromPath(pathname) {
@@ -1077,6 +1109,10 @@ function readHere() {
 /* --- header -------------------------------------------------------------- */
 function Header({ tab, setTab }) {
   const [open, setOpen] = useState(false);
+  // City and role pages sit under Jobs: it stays underlined there, marked as
+  // the current section rather than the current page.
+  const section = LANDING_BY_KEY[tab] ? "jobs" : tab;
+  const current = (k) => (tab === k ? "page" : section === k ? "true" : undefined);
   const tabs = [["jobs", "Jobs"], ["newsletter", "Newsletter"], ["templates", "Templates"], ["resources", "Free resources"], ["advertise", "Advertise"], ["about", "About"]].filter(([k]) => k !== "resources" || SHOW_FREE_RESOURCES);
   return (
     <header style={{ position: "sticky", top: 0, zIndex: 40, background: C.paper, borderBottom: "1px solid " + C.rule }}>
@@ -1088,7 +1124,7 @@ function Header({ tab, setTab }) {
           </TabLink>
           <nav className="nav-links" aria-label="Main" style={{ gap: 22, alignItems: "center", flex: 1 }}>
             {tabs.map(([k, label]) => (
-              <TabLink key={k} to={k} setTab={setTab} aria-current={tab === k ? "page" : undefined} style={{ background: "none", border: "none", padding: "4px 0", cursor: "pointer", fontFamily: FONT, fontSize: 14.5, fontWeight: tab === k ? 600 : 450, color: tab === k ? C.ink : C.muted, borderBottom: "2px solid " + (tab === k ? C.signal : "transparent") }}>{label}</TabLink>
+              <TabLink key={k} to={k} setTab={setTab} aria-current={current(k)} style={{ background: "none", border: "none", padding: "4px 0", cursor: "pointer", fontFamily: FONT, fontSize: 14.5, fontWeight: section === k ? 600 : 450, color: section === k ? C.ink : C.muted, borderBottom: "2px solid " + (section === k ? C.signal : "transparent") }}>{label}</TabLink>
             ))}
           </nav>
           <div className="nav-cta" style={{ gap: 10, marginLeft: "auto" }}>
@@ -1099,7 +1135,7 @@ function Header({ tab, setTab }) {
         {open && (
           <nav id="mobile-menu" className="nav-mobile" aria-label="Main" style={{ paddingBottom: 14, gap: 2 }}>
             {tabs.map(([k, label]) => (
-              <TabLink key={k} to={k} setTab={setTab} onNavigate={() => setOpen(false)} aria-current={tab === k ? "page" : undefined} style={{ textAlign: "left", background: tab === k ? C.surface : "transparent", border: "none", borderRadius: 5, padding: "11px 12px", fontFamily: FONT, fontSize: 15, fontWeight: tab === k ? 600 : 450, color: tab === k ? C.ink : C.body, cursor: "pointer" }}>{label}</TabLink>
+              <TabLink key={k} to={k} setTab={setTab} onNavigate={() => setOpen(false)} aria-current={current(k)} style={{ textAlign: "left", background: section === k ? C.surface : "transparent", border: "none", borderRadius: 5, padding: "11px 12px", fontFamily: FONT, fontSize: 15, fontWeight: section === k ? 600 : 450, color: section === k ? C.ink : C.body, cursor: "pointer" }}>{label}</TabLink>
             ))}
           </nav>
         )}
@@ -1354,16 +1390,19 @@ function Pager({ page, pageCount, setPage, total }) {
 }
 
 /* --- jobs page ----------------------------------------------------------- */
-function JobsPage({ setTab, onSub, subbed, feed }) {
+function JobsPage({ setTab, onSub, subbed, feed, landing }) {
   const fromLink = useMemo(filtersFromLink, []);
-  const [q, setQ] = useState(fromLink.q);
-  const [family, setFamily] = useState(fromLink.role || "All roles");
-  const [mode, setMode] = useState(fromLink.mode || "Any");
+  /* A city or role page opens already filtered, and "Clear filters" takes it
+     back to that view. The plain board starts from the link (?role=tam). */
+  const base = useMemo(() => startOf(landing), [landing]);
+  const [q, setQ] = useState(landing ? base.q : fromLink.q);
+  const [family, setFamily] = useState(landing ? base.family : fromLink.role || "All roles");
+  const [mode, setMode] = useState(landing ? base.mode : fromLink.mode || "Any");
   const [segment, setSegment] = useState("Any");
   const [minPay, setMinPay] = useState(0);
   const [payOnly, setPayOnly] = useState(false);
   const [newOnly, setNewOnly] = useState(false);
-  const [csOnly, setCsOnly] = useState(false);
+  const [csOnly, setCsOnly] = useState(base.csOnly);
   const [company, setCompany] = useState(null);
   const [moreFilters, setMoreFilters] = useState(false);
   const [openId, setOpenId] = useState(null);
@@ -1401,7 +1440,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
   /* One test for every filter, so the list and the quick-pick counts always agree. */
   const terms = useMemo(() => parseSearch(q), [q]);
   const picked = { family, mode, segment, minPay, payOnly, newOnly, csOnly, company };
-  const matches = (x, f) => {
+  const matches = (x, f, words = terms) => {
     const j = x.job;
     if (f.company && j.company !== f.company) return false;
     if (f.family !== "All roles" && j.family !== f.family) return false;
@@ -1415,7 +1454,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
     if (f.csOnly && !CS_FAMILIES.includes(j.family)) return false;
     // Every word must match. "remote renewals" = remote AND renewals; a place
     // word ("Texas", "NYC") matches where the role is.
-    return terms.every((t) => termHits(t, x));
+    return words.every((t) => termHits(t, x));
   };
   const age = (j) => (j.posted == null ? Infinity : j.posted);
 
@@ -1501,25 +1540,60 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
     }
   };
 
-  const reset = () => { setQ(""); setFamily("All roles"); setMode("Any"); setSegment("Any"); setMinPay(0); setPayOnly(false); setNewOnly(false); setCsOnly(false); setCompany(null); };
+  const reset = () => { setQ(base.q); setFamily(base.family); setMode(base.mode); setSegment("Any"); setMinPay(0); setPayOnly(false); setNewOnly(false); setCsOnly(base.csOnly); setCompany(null); };
+  const changed = q !== base.q || family !== base.family || mode !== base.mode || csOnly !== base.csOnly || segment !== "Any" || minPay > 0 || payOnly || newOnly || !!company;
+  const showClear = landing ? changed : filtered.length !== jobs.length;
 
-  /* Whole-board numbers for the stats row and the rail. */
+  /* Numbers for the stats row and the rail: the whole board, or on a city or
+     role page, that page's own roles. The median is the middle of the
+     published ranges' midpoints, US roles only (Canadian roles post in
+     Canadian dollars), and only once at least 10 roles publish pay. */
+  const baseRows = useMemo(() => {
+    if (!landing) return indexed;
+    const words = parseSearch(base.q), f = filterOf(base);
+    return indexed.filter((x) => matches(x, f, words));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [indexed, landing, base]);
   const board = useMemo(() => {
     const byCompany = {};
+    const mids = [];
     let remote = 0, paid = 0, fresh = 0;
-    for (const j of jobs) {
+    for (const x of baseRows) {
+      const j = x.job;
       if (isRemoteJob(j)) remote++;
-      if (hasPayRange(j)) paid++;
+      if (hasPayRange(j)) {
+        paid++;
+        if (x.place.us && !x.place.ca) mids.push((j.min + j.max) / 2);
+      }
       if (isFreshJob(j)) fresh++;
       byCompany[j.company] = (byCompany[j.company] || 0) + 1;
     }
+    const total = baseRows.length;
     const top = Object.entries(byCompany).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5);
-    return { total: jobs.length, remote, paidPct: jobs.length ? Math.round((paid / jobs.length) * 100) : 0, fresh, top };
-  }, [jobs]);
+    mids.sort((a, b) => a - b);
+    const m = mids.length >> 1;
+    const median = mids.length < 10 ? null : mids.length % 2 ? mids[m] : (mids[m - 1] + mids[m]) / 2;
+    return { total, remote, paidPct: total ? Math.round((paid / total) * 100) : 0, fresh, top, companies: Object.keys(byCompany).length, median };
+  }, [baseRows]);
+  /* How many roles each city and role page holds, for the links under the board. */
+  const landingCounts = useMemo(() => {
+    const out = {};
+    for (const l of LANDINGS) {
+      const s = startOf(l), words = parseSearch(s.q), f = filterOf(s);
+      let n = 0;
+      for (const x of indexed) if (matches(x, f, words)) n++;
+      out[l.key] = n;
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [indexed]);
   const showList = () => {
     if (listTop.current) listTop.current.scrollIntoView({ behavior: calmMotion() ? "auto" : "smooth", block: "start" });
   };
   const extraActive = (mode !== "Any") + (segment !== "Any") + (minPay > 0) + (sort !== "newest");
+  const num = (v) => (feed.loading
+    ? <span aria-hidden="true" style={{ display: "inline-block", width: "4.5ch", height: "0.95em", verticalAlign: "-0.12em", background: C.ruleSoft, borderRadius: 3 }} />
+    : fmtNum(v));
   const picks = [
     { label: "Remote", on: mode === "Remote", n: pickCounts.remote, toggle: () => setMode(mode === "Remote" ? "Any" : "Remote") },
     { label: "Pay shown", on: payOnly, n: pickCounts.pay, toggle: () => setPayOnly(!payOnly) },
@@ -1545,21 +1619,25 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
           </g>
           <rect x="112" y="112" width="16" height="16" rx="4" fill={C.signal} />
         </svg>
-        <h1 style={{ fontSize: 34, fontWeight: 800, letterSpacing: "-0.035em", color: C.ink, margin: 0, lineHeight: 1.1, maxWidth: "20ch" }}>{BRAND.line}</h1>
+        <h1 style={{ fontSize: 34, fontWeight: 800, letterSpacing: "-0.035em", color: C.ink, margin: 0, lineHeight: 1.1, maxWidth: landing ? "26ch" : "20ch" }}>{landing ? landing.h1 : BRAND.line}</h1>
         {/* The sentence is already full length while the board loads (a grey
-            placeholder stands in for the count), so nothing below it jumps. */}
+            placeholder stands in for each number), so nothing below it jumps. */}
         <p style={{ margin: "10px 0 0", fontSize: 15.5, color: C.body, maxWidth: "60ch", lineHeight: 1.55 }}>
-          {feed.loading
-            ? <span aria-hidden="true" style={{ display: "inline-block", width: "4.5ch", height: "0.95em", verticalAlign: "-0.12em", background: C.ruleSoft, borderRadius: 3 }} />
-            : jobs.length.toLocaleString()}
-          {` open roles in customer success and the jobs around it, from account management and TAM to solutions engineering and product${extras.length ? ", plus " + extras.join(" and ") : ""}. `}
-          Salary, book size and tooling are shown only where the employer published them — nothing on this board is estimated.{" "}
+          {landing
+            ? landing.lead({ n: num(board.total), cos: num(board.companies), cosWord: board.companies === 1 ? "company" : "companies", remote: num(board.remote) })
+            : <>{num(jobs.length)}{` open roles in customer success and the jobs around it, from account management and TAM to solutions engineering and product${extras.length ? ", plus " + extras.join(" and ") : ""}.`}</>}
+          {" "}Salary, book size and tooling are shown only where the employer published them — nothing on this board is estimated.{" "}
           <TabLink to="about" setTab={setTab} style={{ color: C.signal, fontWeight: 600, textDecoration: "underline", textUnderlineOffset: 2 }}>How we pick roles</TabLink>
         </p>
-        <div className="pulse" tabIndex={0} role="group" aria-label="Board numbers">
+        <div className="pulse" tabIndex={0} role="group" aria-label={landing ? "Numbers for this page" : "Board numbers"}>
           <span className="pulse-item"><b>{feed.loading ? "–" : fmtNum(board.total)}</b> live roles</span>
-          <span className="pulse-item"><b>{feed.loading ? "–" : fmtNum(board.remote)}</b> remote</span>
+          {landing
+            ? <span className="pulse-item"><b>{feed.loading ? "–" : fmtNum(board.companies)}</b> companies</span>
+            : <span className="pulse-item"><b>{feed.loading ? "–" : fmtNum(board.remote)}</b> remote</span>}
           <span className="pulse-item"><b>{feed.loading ? "–" : board.paidPct + "%"}</b> show pay</span>
+          {landing && landing.payLabel && (feed.loading || board.median != null) && (
+            <span className="pulse-item"><b>{feed.loading ? "–" : money(board.median)}</b> {landing.payLabel}</span>
+          )}
           {!feed.loading && feed.generatedAt && sinceText(feed.generatedAt) && (
             <span className="pulse-item live"><span className="live-dot" aria-hidden="true" />Refreshed {sinceText(feed.generatedAt)}</span>
           )}
@@ -1624,7 +1702,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
                     : `${filtered.length.toLocaleString()} ${filtered.length === 1 ? "role" : "roles"}`}
               {feed.generatedAt && !feed.loading ? ` — updated ${new Date(feed.generatedAt).toLocaleDateString()}` : ""}
             </span>
-            {filtered.length !== jobs.length && <button onClick={reset} style={{ background: "none", border: "none", color: C.signal, fontSize: 13.5, fontWeight: 600, cursor: "pointer", fontFamily: FONT, padding: 0 }}>Clear filters</button>}
+            {showClear && <button onClick={reset} style={{ background: "none", border: "none", color: C.signal, fontSize: 13.5, fontWeight: 600, cursor: "pointer", fontFamily: FONT, padding: 0 }}>Clear filters</button>}
           </div>
 
           {/* paid placements: pinned above the list in their own highlighted box */}
@@ -1675,7 +1753,7 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
             <RailSlot slot={AD_SLOTS[0]}>
               <div className="rail-card">
                 <h4 className="rail-title">Hiring now</h4>
-                <p className="rail-text">Most open roles on the board today.</p>
+                <p className="rail-text">{landing ? "Most open roles on this page today." : "Most open roles on the board today."}</p>
                 <div className="hire-list">
                   {feed.loading
                     ? [0, 1, 2, 3, 4].map((i) => <div key={i} className="hire-skel" />)
@@ -1705,7 +1783,26 @@ function JobsPage({ setTab, onSub, subbed, feed }) {
           </div>
         </aside>
       </div>
+
+      <BrowseLinks setTab={setTab} current={landing ? landing.key : null} counts={feed.loading ? null : landingCounts} />
     </>
+  );
+}
+
+/* Links to the remote, hybrid and onsite pages, under the board. Real links,
+   so Google follows them; the page you're on is marked rather than linked again. */
+function BrowseLinks({ setTab, current, counts }) {
+  return (
+    <nav className="browse" aria-labelledby="browse-title">
+      <h2 id="browse-title" className="browse-title">Browse customer success jobs</h2>
+      <div className="browse-links">
+        {LANDINGS.map((l) => (
+          <TabLink key={l.key} to={l.key} setTab={setTab} className={"chip" + (current === l.key ? " on" : "")} aria-current={current === l.key ? "page" : undefined}>
+            {l.link}{counts && <span className="chip-n">{fmtNum(counts[l.key])}<span className="sr-only"> roles</span></span>}
+          </TabLink>
+        ))}
+      </div>
+    </nav>
   );
 }
 
@@ -2849,8 +2946,9 @@ export default function App() {
     [feed.jobs]
   );
 
+  const landing = LANDING_BY_KEY[tab] || null; // a city or role page: the board, opened filtered
   const pages = {
-    jobs: <JobsPage key={"jobs-" + visit} setTab={setTab} onSub={() => { track("Newsletter signup"); setSubbed(true); }} subbed={subbed} feed={feed} />,
+    jobs: <JobsPage key={(landing ? tab : "jobs") + "-" + visit} landing={landing} setTab={setTab} onSub={() => { track("Newsletter signup"); setSubbed(true); }} subbed={subbed} feed={feed} />,
     newsletter: <NewsletterPage issues={content.issues} setTab={setTab} />,
     templates: <TemplatesPage />,
     resources: SHOW_FREE_RESOURCES ? <ResourcesPage setTab={setTab} groups={content.resources} /> : null,
@@ -2910,6 +3008,10 @@ export default function App() {
         .chip.on { background: ${C.signal}; border-color: ${C.signal}; color: #fff; }
         .chip.on .chip-n { color: rgba(255,255,255,.85); }
         .chip:disabled { opacity: .45; cursor: default; }
+        /* "Browse customer success jobs" under the board: the quick-pick pills as links. */
+        .browse { margin-top: 30px; background: ${C.surface}; border: 1px solid ${C.rule}; border-radius: 6px; padding: 18px 18px 16px; }
+        .browse-title { margin: 0; font-size: 16px; font-weight: 700; color: ${C.ink}; letter-spacing: -0.02em; }
+        .browse-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
         .job-row { transition: background-color .15s; }
         .payband { position: relative; width: 118px; height: 6px; border-radius: 3px; background: ${C.ruleSoft}; margin: 8px 0 0 auto; overflow: hidden; }
         .payband i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: ${C.signal}; }
@@ -3007,7 +3109,7 @@ export default function App() {
       `}</style>
       <a href="#main" className="skip-link" onClick={(e) => { e.preventDefault(); const m = document.getElementById("main"); if (m) m.focus(); }}>Skip to main content</a>
       <Header tab={lost ? null : tab} setTab={setTab} />
-      <main id="main" tabIndex={-1} style={{ maxWidth: 1180, margin: "0 auto", padding: "34px 20px 0" }}>{lost ? <NotFoundPage setTab={setTab} /> : pages[tab] || pages.jobs}</main>
+      <main id="main" tabIndex={-1} style={{ maxWidth: 1180, margin: "0 auto", padding: "34px 20px 0" }}>{lost ? <NotFoundPage setTab={setTab} /> : (!landing && pages[tab]) || pages.jobs}</main>
       <Footer setTab={setTab} />
       <LiveRegion />
     </div>
